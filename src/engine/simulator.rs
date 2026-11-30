@@ -3,7 +3,9 @@ use super::storage::{NO_SOURCE, SoAGateStorage};
 use super::types::*;
 use fixedbitset::FixedBitSet;
 use rayon::prelude::*;
+use std::sync::Arc;
 
+#[derive(Clone)]
 pub struct Simulator {
     pub nodes: SoAGateStorage,
     pub event_queue: Vec<Vec<usize>>,
@@ -15,7 +17,9 @@ pub struct Simulator {
     /// Reusable scratch buffers to eliminate per-tick heap allocations in `propagate_events`.
     scratch_queue: Vec<usize>,
     scratch_updates: Vec<(usize, u8)>,
+    scratch_par_updates: Vec<Option<(usize, u8)>>,
     scratch_next_enqueues: Vec<usize>,
+    scratch_dep_buf: Vec<usize>,
 }
 
 impl Default for Simulator {
@@ -35,7 +39,9 @@ impl Simulator {
             sleep_control_gates: FixedBitSet::new(),
             scratch_queue: Vec::new(),
             scratch_updates: Vec::new(),
+            scratch_par_updates: Vec::new(),
             scratch_next_enqueues: Vec::new(),
+            scratch_dep_buf: Vec::new(),
         }
     }
 
@@ -47,7 +53,14 @@ impl Simulator {
         self.sleep_control_gates.clear();
         self.scratch_queue.clear();
         self.scratch_updates.clear();
+        self.scratch_par_updates.clear();
         self.scratch_next_enqueues.clear();
+        self.scratch_dep_buf.clear();
+    }
+
+    #[inline]
+    pub fn has_pending_events(&self) -> bool {
+        self.event_queue.iter().any(|q| !q.is_empty())
     }
 
     pub fn set_single_threaded(&mut self, single: bool) {
@@ -90,7 +103,7 @@ impl Simulator {
         let initial_state = match gate_type {
             GateType::Nand => 0b10,
             GateType::Input | GateType::Output => 0b01,
-            GateType::TriStateBuffer | GateType::BusResolver => 0b00,
+            GateType::TriStateBuffer | GateType::BusResolver | GateType::Lut => 0b00,
         };
 
         let index = self.nodes.insert(gate_type, initial_state);
@@ -104,18 +117,43 @@ impl Simulator {
         index
     }
 
+    pub fn add_lut_gate(&mut self, num_inputs: u8, table: Arc<Vec<u8>>) -> usize {
+        let index = self.nodes.insert_lut(0b00, num_inputs, table);
+        self.nodes.in_queue.set(index, true);
+        if self.event_queue.is_empty() {
+            self.event_queue.push(Vec::new());
+        }
+        self.event_queue[0].push(index);
+        index
+    }
+
     /// Removes a gate and automatically disconnects all dependents and sources
     pub fn remove_gate(&mut self, gate_idx: usize) {
         if !self.nodes.contains(gate_idx) {
             return;
         }
 
-        // 1. Tell all dependents to forget about us without cloning the dependents Vec
-        let deps_len = self.nodes.dependents[gate_idx].len();
-        for i in 0..deps_len {
-            let dep_idx = self.nodes.dependents[gate_idx][i] as usize;
+        // 1. Tell all dependents to forget about us without heap allocation
+        self.scratch_dep_buf.clear();
+        self.nodes.for_each_dependent(gate_idx, |dep| {
+            self.scratch_dep_buf.push(dep);
+        });
+        for i in 0..self.scratch_dep_buf.len() {
+            let dep_idx = self.scratch_dep_buf[i];
             let mut needs_enqueue = false;
             if self.nodes.contains(dep_idx) {
+                if self.nodes.gate_types[dep_idx] == GateType::Lut
+                    && let Some(b_idx) = self.nodes.gate_to_lut.get(dep_idx).copied()
+                    && b_idx != NO_SOURCE
+                    && let Some(binding) = self.nodes.lut_bindings.get_mut(b_idx as usize)
+                {
+                    for p in 0..binding.num_inputs as usize {
+                        if binding.inputs[p] == gate_idx as u32 {
+                            binding.inputs[p] = NO_SOURCE;
+                            needs_enqueue = true;
+                        }
+                    }
+                }
                 if self.nodes.sources[dep_idx][0] == gate_idx as u32 {
                     self.nodes.sources[dep_idx][0] = NO_SOURCE;
                     needs_enqueue = true;
@@ -131,28 +169,27 @@ impl Simulator {
         }
 
         // 2. Tell our sources to stop tracking us as a dependent
-        let a_src = self.nodes.sources[gate_idx][0];
-        let b_src = self.nodes.sources[gate_idx][1];
-
-        if a_src != NO_SOURCE && self.nodes.contains(a_src as usize) {
-            self.nodes.dependents[a_src as usize].retain(|&x| x != gate_idx as u32);
-        }
-        if b_src != NO_SOURCE && self.nodes.contains(b_src as usize) {
-            self.nodes.dependents[b_src as usize].retain(|&x| x != gate_idx as u32);
+        if self.nodes.gate_types[gate_idx] == GateType::Lut {
+            for port in 0..6u8 {
+                self.nodes.disconnect_input(gate_idx, port);
+            }
+        } else {
+            self.nodes.disconnect_input(gate_idx, 0);
+            self.nodes.disconnect_input(gate_idx, 1);
         }
 
         self.nodes.remove(gate_idx);
     }
 
     /// Connects the output of source_idx to target_idx on the specified port.
-    /// port is 0 for input_a_source, 1 for input_b_source.
+    /// port is 0 for input_a_source, 1 for input_b_source (0..6 for Lut gates).
     pub fn connect(&mut self, source_idx: usize, target_idx: usize, port: u8) {
         self.nodes.connect(source_idx, target_idx, port);
         // Queue the target gate because its connection just changed
         self.enqueue(target_idx);
     }
 
-    /// Disconnects the specified input port (0 or 1) of `target_idx` and enqueues `target_idx` if it changed.
+    /// Disconnects the specified input port of `target_idx` and enqueues `target_idx` if it changed.
     pub fn disconnect_input(&mut self, target_idx: usize, port: u8) {
         if self.nodes.disconnect_input(target_idx, port) {
             self.enqueue(target_idx);
@@ -172,6 +209,42 @@ impl Simulator {
             }
         }
         self.sleep_domains.truncate(keep_len);
+        self.rebuild_sleep_control_gates();
+    }
+
+    /// Wakes and removes any sleep domains referencing gates in `removed_gates`.
+    pub fn remove_sleep_domains_for_gates(
+        &mut self,
+        removed_gates: &std::collections::HashSet<usize>,
+    ) {
+        if self.sleep_domains.is_empty() || removed_gates.is_empty() {
+            return;
+        }
+        let mut keep = Vec::with_capacity(self.sleep_domains.len());
+        let mut domains = std::mem::take(&mut self.sleep_domains);
+        for mut domain in domains.drain(..) {
+            let touches = removed_gates.contains(&domain.control_gate)
+                || domain.gates.iter().any(|g| removed_gates.contains(g))
+                || domain
+                    .latch_indices
+                    .iter()
+                    .any(|g| removed_gates.contains(g));
+            if touches {
+                if domain.is_sleeping {
+                    domain.wake(self);
+                }
+            } else {
+                keep.push(domain);
+            }
+        }
+        for (idx, d) in keep.iter_mut().enumerate() {
+            d.id = idx;
+        }
+        self.sleep_domains = keep;
+        self.rebuild_sleep_control_gates();
+    }
+
+    fn rebuild_sleep_control_gates(&mut self) {
         self.sleep_control_gates.clear();
         for domain in &self.sleep_domains {
             if domain.control_gate >= self.sleep_control_gates.len() {
@@ -202,16 +275,23 @@ impl Simulator {
             // Trigger sleep domain state transitions if this gate controls a domain
             self.sync_sleep_domains_for_control_gate(gate_idx, new_state);
 
-            let deps_len = self.nodes.dependents[gate_idx].len();
-            for i in 0..deps_len {
-                let dep_idx = self.nodes.dependents[gate_idx][i] as usize;
-                self.enqueue(dep_idx);
-            }
+            self.enqueue_dependents(gate_idx);
         }
     }
 
     pub fn enqueue_internal(&mut self, gate_idx: usize) {
         self.enqueue(gate_idx);
+    }
+
+    pub fn enqueue_dependents(&mut self, gate_idx: usize) {
+        self.scratch_dep_buf.clear();
+        self.nodes.for_each_dependent(gate_idx, |dep| {
+            self.scratch_dep_buf.push(dep);
+        });
+        for i in 0..self.scratch_dep_buf.len() {
+            let dep = self.scratch_dep_buf[i];
+            self.enqueue(dep);
+        }
     }
 
     #[inline(always)]
@@ -287,11 +367,14 @@ impl Simulator {
                 }
 
                 let mut returned = false;
-                let dependents_len = self.nodes.dependents[v].len();
+                let dependents_len = self.nodes.dependent_count(v);
 
                 let mut current_edge = edge_idx;
                 while current_edge < dependents_len {
-                    let w = self.nodes.dependents[v][current_edge] as usize;
+                    let Some(w) = self.nodes.dependent_at(v, current_edge) else {
+                        current_edge += 1;
+                        continue;
+                    };
                     if !self.nodes.contains(w) {
                         current_edge += 1;
                         continue;
@@ -346,15 +429,14 @@ impl Simulator {
         for scc_idx in 0..num_sccs {
             let current_depth = scc_depth[scc_idx];
             for &node in &sccs[scc_idx] {
-                for &dep_u32 in &self.nodes.dependents[node] {
-                    let dep = dep_u32 as usize;
+                self.nodes.for_each_dependent(node, |dep| {
                     if dep < num_nodes {
                         let dep_scc = node_to_scc[dep];
                         if dep_scc != usize::MAX && dep_scc != scc_idx {
                             scc_depth[dep_scc] = scc_depth[dep_scc].max(current_depth + 1);
                         }
                     }
-                }
+                });
             }
         }
 
@@ -376,9 +458,96 @@ impl Simulator {
         }
     }
 
+    /// Incrementally updates topological depths starting from `dirty_roots` in O(Delta) time
+    /// without running a full-graph Tarjan SCC traversal across unrelated SubChips.
+    /// Falls back to `calculate_depths()` only if a newly introduced cycle causes excessive relaxation.
+    pub fn update_depths_incremental(&mut self, dirty_roots: &[usize]) {
+        if dirty_roots.is_empty() {
+            return;
+        }
+
+        let mut work = std::collections::VecDeque::new();
+        let mut in_work = std::collections::HashSet::new();
+        for &g in dirty_roots {
+            if self.nodes.contains(g) && in_work.insert(g) {
+                work.push_back(g);
+            }
+        }
+
+        let max_relaxations = dirty_roots.len().max(64) * 32;
+        let mut relaxations = 0usize;
+        let mut touched = Vec::new();
+
+        while let Some(g) = work.pop_front() {
+            in_work.remove(&g);
+            if !self.nodes.contains(g) {
+                continue;
+            }
+
+            let mut target_depth = 0u32;
+            if self.nodes.gate_types[g] == GateType::Lut {
+                if let Some(binding) = self.nodes.lut_binding(g) {
+                    for &src in &binding.inputs[..binding.num_inputs as usize] {
+                        if src != NO_SOURCE && self.nodes.contains(src as usize) {
+                            target_depth = target_depth.max(self.nodes.depths[src as usize] + 1);
+                        }
+                    }
+                }
+            } else {
+                let src_a = self.nodes.sources[g][0];
+                let src_b = self.nodes.sources[g][1];
+                if src_a != NO_SOURCE && self.nodes.contains(src_a as usize) {
+                    target_depth = target_depth.max(self.nodes.depths[src_a as usize] + 1);
+                }
+                if src_b != NO_SOURCE && self.nodes.contains(src_b as usize) {
+                    target_depth = target_depth.max(self.nodes.depths[src_b as usize] + 1);
+                }
+            }
+
+            if self.nodes.depths[g] != target_depth {
+                self.nodes.depths[g] = target_depth;
+                touched.push(g);
+                relaxations += 1;
+                if relaxations > max_relaxations {
+                    self.calculate_depths();
+                    return;
+                }
+
+                self.nodes.for_each_dependent(g, |dep| {
+                    if self.nodes.contains(dep) && in_work.insert(dep) {
+                        work.push_back(dep);
+                    }
+                });
+            }
+        }
+
+        if touched.is_empty() {
+            return;
+        }
+
+        // Re-bucket any touched gates currently queued into their updated depth buckets
+        let touched_set: std::collections::HashSet<usize> = touched.into_iter().collect();
+        let mut requeue = Vec::new();
+        for q in &mut self.event_queue {
+            let mut i = 0;
+            while i < q.len() {
+                if touched_set.contains(&q[i]) {
+                    let g = q.swap_remove(i);
+                    self.nodes.in_queue.set(g, false);
+                    requeue.push(g);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        for g in requeue {
+            self.enqueue(g);
+        }
+    }
+
     /// Enqueues all active gates and runs event propagation to settle the circuit into stable rest state
     pub fn settle(&mut self) -> Result<usize, String> {
-        for idx in 0..self.nodes.len() {
+        for idx in 0..self.nodes.capacity() {
             if self.nodes.contains(idx) {
                 self.enqueue(idx);
             }
@@ -403,10 +572,24 @@ impl Simulator {
 
         valid_nodes.sort_by_key(|&idx| self.nodes.depths[idx]);
 
+        let was_csr = self.nodes.is_csr_frozen();
         let mut new_storage = SoAGateStorage::with_capacity(valid_nodes.len());
         for &old_idx in &valid_nodes {
-            let new_idx =
-                new_storage.insert(self.nodes.gate_types[old_idx], self.nodes.states[old_idx]);
+            let new_idx = if self.nodes.gate_types[old_idx] == GateType::Lut {
+                if let Some(binding) = self.nodes.lut_binding(old_idx) {
+                    let idx = new_storage.insert_lut(
+                        self.nodes.states[old_idx],
+                        binding.num_inputs,
+                        binding.table.clone(),
+                    );
+                    new_storage.states[idx] = self.nodes.states[old_idx];
+                    idx
+                } else {
+                    new_storage.insert(GateType::Nand, self.nodes.states[old_idx])
+                }
+            } else {
+                new_storage.insert(self.nodes.gate_types[old_idx], self.nodes.states[old_idx])
+            };
             new_storage.depths[new_idx] = self.nodes.depths[old_idx];
             new_storage
                 .in_queue
@@ -415,31 +598,56 @@ impl Simulator {
         }
 
         for (new_idx, &old_idx) in valid_nodes.iter().enumerate() {
-            let src_a = self.nodes.sources[old_idx][0];
-            let src_b = self.nodes.sources[old_idx][1];
+            if self.nodes.gate_types[old_idx] == GateType::Lut {
+                if let Some(old_binding) = self.nodes.lut_binding(old_idx) {
+                    let mut remapped_inputs = [NO_SOURCE; 6];
+                    for (dst, &s) in remapped_inputs
+                        .iter_mut()
+                        .zip(old_binding.inputs.iter())
+                        .take(old_binding.num_inputs as usize)
+                    {
+                        if s != NO_SOURCE && (s as usize) < old_to_new.len() {
+                            let r = old_to_new[s as usize];
+                            if r != usize::MAX {
+                                *dst = r as u32;
+                            }
+                        }
+                    }
+                    let b_idx = new_storage.gate_to_lut[new_idx] as usize;
+                    new_storage.lut_bindings[b_idx].inputs = remapped_inputs;
+                    new_storage.sources[new_idx][0] = remapped_inputs[0];
+                    new_storage.sources[new_idx][1] = remapped_inputs[1];
+                }
+            } else {
+                let src_a = self.nodes.sources[old_idx][0];
+                let src_b = self.nodes.sources[old_idx][1];
 
-            if src_a != NO_SOURCE && (src_a as usize) < old_to_new.len() {
-                let remapped = old_to_new[src_a as usize];
-                if remapped != usize::MAX {
-                    new_storage.sources[new_idx][0] = remapped as u32;
+                if src_a != NO_SOURCE && (src_a as usize) < old_to_new.len() {
+                    let remapped = old_to_new[src_a as usize];
+                    if remapped != usize::MAX {
+                        new_storage.sources[new_idx][0] = remapped as u32;
+                    }
+                }
+                if src_b != NO_SOURCE && (src_b as usize) < old_to_new.len() {
+                    let remapped = old_to_new[src_b as usize];
+                    if remapped != usize::MAX {
+                        new_storage.sources[new_idx][1] = remapped as u32;
+                    }
                 }
             }
-            if src_b != NO_SOURCE && (src_b as usize) < old_to_new.len() {
-                let remapped = old_to_new[src_b as usize];
-                if remapped != usize::MAX {
-                    new_storage.sources[new_idx][1] = remapped as u32;
-                }
-            }
 
-            for &dep_u32 in &self.nodes.dependents[old_idx] {
-                let dep = dep_u32 as usize;
+            self.nodes.for_each_dependent(old_idx, |dep| {
                 if dep < old_to_new.len() {
                     let remapped = old_to_new[dep];
                     if remapped != usize::MAX {
                         new_storage.dependents[new_idx].push(remapped as u32);
                     }
                 }
-            }
+            });
+        }
+
+        if was_csr {
+            new_storage.freeze_csr();
         }
 
         for depth_queue in &mut self.event_queue {
@@ -529,31 +737,38 @@ impl Simulator {
             let gate_types = &self.nodes.gate_types;
             let sources = &self.nodes.sources;
             let allocated = &self.nodes.allocated;
+            let gate_to_lut = &self.nodes.gate_to_lut;
+            let lut_bindings = &self.nodes.lut_bindings;
 
             let compute_state = |&idx: &usize| -> Option<(usize, u8)> {
                 if idx >= states.len() || !allocated.contains(idx) {
                     return None;
                 }
 
-                let src_a = sources[idx][0];
-                let val_a = if src_a != NO_SOURCE && (src_a as usize) < states.len() {
-                    states[src_a as usize]
-                } else {
-                    0b00
-                };
-
-                let src_b = sources[idx][1];
-                let val_b = if src_b != NO_SOURCE && (src_b as usize) < states.len() {
-                    states[src_b as usize]
-                } else {
-                    0b00
-                };
-
                 let curr_state = states[idx];
                 let new_state = match gate_types[idx] {
                     GateType::Input => curr_state,
-                    GateType::Output => val_a,
+                    GateType::Output => {
+                        let src_a = sources[idx][0];
+                        if src_a != NO_SOURCE && (src_a as usize) < states.len() {
+                            states[src_a as usize]
+                        } else {
+                            0b00
+                        }
+                    }
                     GateType::Nand => {
+                        let src_a = sources[idx][0];
+                        let val_a = if src_a != NO_SOURCE && (src_a as usize) < states.len() {
+                            states[src_a as usize]
+                        } else {
+                            0b00
+                        };
+                        let src_b = sources[idx][1];
+                        let val_b = if src_b != NO_SOURCE && (src_b as usize) < states.len() {
+                            states[src_b as usize]
+                        } else {
+                            0b00
+                        };
                         // Dominant Low (0b01) or unconnected Floating (0b00) forces NAND output High (0b10).
                         // If neither input is Low/Floating and either is Contention (0b11), propagate Contention (0b11).
                         if val_a <= 0b01 || val_b <= 0b01 {
@@ -565,6 +780,18 @@ impl Simulator {
                         }
                     }
                     GateType::TriStateBuffer => {
+                        let src_a = sources[idx][0];
+                        let val_a = if src_a != NO_SOURCE && (src_a as usize) < states.len() {
+                            states[src_a as usize]
+                        } else {
+                            0b00
+                        };
+                        let src_b = sources[idx][1];
+                        let val_b = if src_b != NO_SOURCE && (src_b as usize) < states.len() {
+                            states[src_b as usize]
+                        } else {
+                            0b00
+                        };
                         if val_b == 0b11 {
                             0b11
                         } else if val_b == 0b10 {
@@ -579,7 +806,35 @@ impl Simulator {
                             0b00
                         }
                     }
-                    GateType::BusResolver => val_a | val_b,
+                    GateType::BusResolver => {
+                        let src_a = sources[idx][0];
+                        let val_a = if src_a != NO_SOURCE && (src_a as usize) < states.len() {
+                            states[src_a as usize]
+                        } else {
+                            0b00
+                        };
+                        let src_b = sources[idx][1];
+                        let val_b = if src_b != NO_SOURCE && (src_b as usize) < states.len() {
+                            states[src_b as usize]
+                        } else {
+                            0b00
+                        };
+                        val_a | val_b
+                    }
+                    GateType::Lut => {
+                        let b_idx = gate_to_lut[idx] as usize;
+                        let binding = &lut_bindings[b_idx];
+                        let mut key = 0usize;
+                        for &src in &binding.inputs[..binding.num_inputs as usize] {
+                            let val = if src != NO_SOURCE && (src as usize) < states.len() {
+                                states[src as usize]
+                            } else {
+                                0b00
+                            };
+                            key = (key << 2) | ((val & 0b11) as usize);
+                        }
+                        binding.table.get(key).copied().unwrap_or(0b00)
+                    }
                 };
 
                 if new_state != curr_state {
@@ -590,17 +845,23 @@ impl Simulator {
             };
 
             self.scratch_updates.clear();
-            if self.scratch_queue.len() >= self.dynamic_threshold {
-                let par_updates: Vec<Option<(usize, u8)>> =
-                    self.scratch_queue.par_iter().map(compute_state).collect();
+            let batch_len = self.scratch_queue.len();
+            if batch_len >= self.dynamic_threshold {
+                self.scratch_par_updates.resize(batch_len, None);
+                let queue_slice = &self.scratch_queue;
+                self.scratch_par_updates
+                    .par_iter_mut()
+                    .enumerate()
+                    .for_each(|(i, slot)| {
+                        *slot = compute_state(&queue_slice[i]);
+                    });
                 self.scratch_updates
-                    .extend(par_updates.into_iter().flatten());
+                    .extend(self.scratch_par_updates.iter().flatten().copied());
             } else {
                 self.scratch_updates
                     .extend(self.scratch_queue.iter().filter_map(compute_state));
             }
 
-            let batch_len = self.scratch_queue.len();
             // Return allocated capacity back to event_queue[depth] if it is still empty
             if self.event_queue[depth].is_empty() {
                 self.scratch_queue.clear();
@@ -630,14 +891,10 @@ impl Simulator {
                 ));
             }
 
-            // Enqueue all dependents without cloning `dependents[idx]`
+            // Enqueue all dependents without cloning
             for i in 0..self.scratch_next_enqueues.len() {
                 let idx = self.scratch_next_enqueues[i];
-                let deps_len = self.nodes.dependents[idx].len();
-                for d in 0..deps_len {
-                    let dep_idx = self.nodes.dependents[idx][d] as usize;
-                    self.enqueue(dep_idx);
-                }
+                self.enqueue_dependents(idx);
             }
 
             if self.event_queue[depth].is_empty() {

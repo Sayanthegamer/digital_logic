@@ -2,6 +2,30 @@ use super::Editor;
 use crate::editor::math::Vec2;
 use crate::editor::theme;
 
+pub fn apply_editor_style(ctx: &egui::Context) {
+    let mut style = (*ctx.style()).clone();
+    style.visuals.dark_mode = true;
+    style.visuals.panel_fill = theme::BG_PANEL.egui();
+    style.visuals.window_fill = theme::BG_SURFACE.egui();
+    style.visuals.extreme_bg_color = theme::BG_CANVAS.egui();
+    style.visuals.faint_bg_color = theme::BG_SURFACE.egui();
+    style.visuals.selection.bg_fill = theme::SIGNAL_HIGH.egui_with_alpha(0.28);
+    style.visuals.selection.stroke = egui::Stroke::new(1.0, theme::SIGNAL_HIGH.egui());
+    style.visuals.widgets.active.bg_fill = theme::ACCENT_ACTIVE.egui();
+    style.visuals.widgets.hovered.bg_fill = theme::BORDER.egui();
+    style.visuals.widgets.hovered.bg_stroke =
+        egui::Stroke::new(1.0, theme::SIGNAL_HIGH.egui_with_alpha(0.5));
+    style.visuals.widgets.inactive.bg_fill = theme::BG_SURFACE.egui();
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER_SUBTLE.egui());
+    style.visuals.widgets.noninteractive.bg_fill = theme::BG_PANEL.egui();
+    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER.egui());
+    style.visuals.window_stroke = egui::Stroke::new(1.0_f32, theme::BORDER.egui());
+    style.visuals.window_corner_radius = egui::CornerRadius::same(10);
+    style.spacing.button_padding = egui::vec2(10.0, 6.0);
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    ctx.set_style(style);
+}
+
 pub fn setup_egui_context(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
@@ -21,27 +45,29 @@ pub fn setup_egui_context(ctx: &egui::Context) {
         mono.push("material_icons".to_owned());
     }
     ctx.set_fonts(fonts);
+    apply_editor_style(ctx);
 }
 
 impl Editor {
+    pub fn set_mobile_mode_for_test(&mut self, mobile: bool) {
+        self.ui.force_mobile_for_test = Some(mobile);
+    }
+
     pub fn draw_gui(&mut self, ctx: &egui::Context) {
-        let is_mobile = self.screen_width() < 720.0;
+        let is_mobile = self
+            .ui
+            .force_mobile_for_test
+            .unwrap_or_else(|| self.screen_width() < 720.0);
 
         self.ui.ui_scale = self.ui.ui_scale.clamp(0.5, 3.0);
-        ctx.set_pixels_per_point(self.ui.ui_scale);
+        if (ctx.pixels_per_point() - self.ui.ui_scale).abs() > 1e-4 {
+            ctx.set_pixels_per_point(self.ui.ui_scale);
+        }
 
-        // Dark elegant theme styling overrides with large touch-friendly targets
-        let mut style = (*ctx.style()).clone();
-        style.visuals.dark_mode = true;
-        style.visuals.widgets.active.bg_fill = theme::ACCENT_ACTIVE.egui();
-        style.visuals.widgets.hovered.bg_fill = theme::BORDER.egui();
-        style.visuals.widgets.noninteractive.bg_fill = theme::BG_PANEL.egui();
-        style.visuals.window_fill = theme::BG_PANEL.egui();
-        style.visuals.window_stroke = egui::Stroke::new(1.0_f32, theme::BORDER.egui());
-        style.visuals.window_corner_radius = egui::CornerRadius::same(12);
-        style.spacing.button_padding = egui::vec2(14.0, 10.0);
-        style.spacing.item_spacing = egui::vec2(12.0, 12.0);
-        ctx.set_style(style);
+        if !self.ui.style_initialized {
+            apply_editor_style(ctx);
+            self.ui.style_initialized = true;
+        }
 
         use crate::editor::state::AppMode;
         let is_editor = self.ui.mode == AppMode::Editor;
@@ -132,6 +158,9 @@ impl Editor {
         #[cfg(target_os = "android")]
         self.draw_android_file_dialog(ctx);
         self.draw_context_menu(ctx);
+        if self.ui.show_command_palette {
+            self.draw_command_palette(ctx);
+        }
 
         self.ui.egui_wants_pointer =
             ctx.wants_pointer_input() || ctx.wants_keyboard_input() || ctx.is_pointer_over_area();
@@ -400,53 +429,109 @@ impl Editor {
     }
 
     fn draw_mobile_editor_ui(&mut self, ctx: &egui::Context) {
+        let sw = self.screen_width();
         let sh = self.screen_height();
+        #[cfg(target_os = "android")]
+        let default_insets = (36.0_f32, 28.0_f32);
+        #[cfg(not(target_os = "android"))]
+        let default_insets = (0.0_f32, 0.0_f32);
+        let top_inset = if self.ui.safe_area_insets.0 > 0.0 {
+            self.ui.safe_area_insets.0
+        } else {
+            default_insets.0
+        };
+        let bottom_inset = if self.ui.safe_area_insets.1 > 0.0 {
+            self.ui.safe_area_insets.1
+        } else {
+            default_insets.1
+        };
 
-        egui::Window::new("Mobile FAB")
-            .anchor(egui::Align2::LEFT_TOP, egui::vec2(15.0, 15.0))
+        let glass_frame = egui::Frame::window(&ctx.style())
+            .fill(theme::BG_PANEL.egui_with_alpha(0.92))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER.egui()))
+            .corner_radius(egui::CornerRadius::same(12))
+            .inner_margin(egui::Margin::symmetric(10, 6));
+
+        // Top safe-area transport header
+        egui::Window::new("Mobile Top Bar")
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top_inset + 6.0))
             .collapsible(false)
             .title_bar(false)
             .resizable(false)
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(egui::Color32::from_rgba_unmultiplied(18, 20, 22, 180)),
-            )
+            .frame(glass_frame)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .button(format!("{} Menu", theme::ICON_SETTINGS))
-                        .clicked()
-                    {
-                        self.ui.show_menu_mobile = !self.ui.show_menu_mobile;
+                    if !self.canvas.inspection_path.is_empty() && ui.button("← Exit").clicked() {
+                        self.exit_inspection_step();
                     }
-                    ui.separator();
                     if ui
                         .button(if self.engine.is_playing {
-                            theme::ICON_PAUSE
+                            format!("{} Pause", theme::ICON_PAUSE)
                         } else {
-                            theme::ICON_PLAY
+                            format!("{} Run", theme::ICON_PLAY)
                         })
                         .clicked()
                     {
                         self.engine.is_playing = !self.engine.is_playing;
                     }
                     if ui.button(theme::ICON_STOP).clicked() {
-                        let budget_multiplier = 100;
-                        match self.engine.simulator.propagate_events(budget_multiplier) {
-                            Ok(_) => self.engine.propagation_error = None,
-                            Err(e) => self.engine.propagation_error = Some(e),
+                        if let Some(ref worker) = self.engine.worker {
+                            worker.send(crate::engine::worker::SimCommand::StepOnce);
+                        } else {
+                            let _ = self.engine.simulator.propagate_events(100);
                         }
+                    }
+                    ui.separator();
+                    ui.label(format!("{} G", self.engine.simulator.nodes.len()));
+                });
+            });
+
+        // Bottom thumb-first action rail above gesture bar safe area
+        egui::Window::new("Mobile Bottom Rail")
+            .anchor(
+                egui::Align2::CENTER_BOTTOM,
+                egui::vec2(0.0, -(bottom_inset + 8.0)),
+            )
+            .collapsible(false)
+            .title_bar(false)
+            .resizable(false)
+            .frame(glass_frame)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button(format!("{} Parts", theme::ICON_ADD)).clicked() {
+                        self.ui.show_menu_mobile = !self.ui.show_menu_mobile;
+                    }
+                    if ui.button(theme::ICON_UNDO).clicked() {
+                        self.undo();
+                    }
+                    if ui.button(theme::ICON_REDO).clicked() {
+                        self.redo();
+                    }
+                    if ui.button(theme::ICON_CLEAR).clicked() {
+                        self.canvas.selected_tool = None;
                     }
                 });
             });
 
+        let top_clear = top_inset + 48.0;
+        let bottom_clear = bottom_inset + 52.0;
+        self.ui.canvas_viewport = Some((
+            0.0,
+            top_clear,
+            sw,
+            (sh - top_clear - bottom_clear).max(80.0),
+        ));
+
         if self.ui.show_menu_mobile {
-            egui::Window::new("Simulator Drawer")
-                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 0.0))
+            egui::Window::new("Parts & Inspector")
+                .anchor(
+                    egui::Align2::CENTER_BOTTOM,
+                    egui::vec2(0.0, -(bottom_inset + 60.0)),
+                )
                 .collapsible(false)
                 .title_bar(true)
                 .resizable(false)
-                .default_width(320.0)
+                .default_width((sw - 24.0).clamp(260.0, 360.0))
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical()
                         .max_height(sh * 0.7)
@@ -454,14 +539,7 @@ impl Editor {
                             ui.vertical(|ui| {
                                 if !self.canvas.inspection_path.is_empty() {
                                     if ui.button("← Exit Inspection").clicked() {
-                                        self.canvas.inspection_path.pop();
-                                        if let Some((stashed_pan, stashed_zoom)) =
-                                            self.canvas.inspection_camera_stack.pop()
-                                        {
-                                            self.canvas.pan = stashed_pan;
-                                            self.canvas.zoom = stashed_zoom;
-                                        }
-                                        self.canvas.selected_comp_id = None;
+                                        self.exit_inspection_step();
                                     }
                                     ui.separator();
                                 }
@@ -546,15 +624,21 @@ impl Editor {
     fn draw_desktop_editor_ui(&mut self, ctx: &egui::Context) {
         let (screen_w, screen_h) = (self.screen_width(), self.screen_height());
 
-        // 1. Top Controls Panel
+        let panel_frame = egui::Frame::side_top_panel(&ctx.style())
+            .fill(theme::BG_PANEL.egui_with_alpha(0.94))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER.egui()));
+
+        // 1. Top Command & Transport Bar
         egui::TopBottomPanel::top("controls_panel")
-            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(8.0))
+            .frame(panel_frame.inner_margin(egui::Margin::symmetric(10, 6)))
             .show(ctx, |ui| {
                 let mut scroll_by = self.ui.controls_scroll_request.take();
 
-                let scroll_delta = ui.input(|i| i.raw_scroll_delta);
-                if scroll_delta.y != 0.0 {
-                    scroll_by = Some(scroll_delta.y * 3.0);
+                if ui.ui_contains_pointer() {
+                    let scroll_delta = ui.input(|i| i.raw_scroll_delta);
+                    if scroll_delta.y != 0.0 {
+                        scroll_by = Some(scroll_delta.y * 3.0);
+                    }
                 }
 
                 ui.horizontal(|ui| {
@@ -563,6 +647,18 @@ impl Editor {
                             ui.scroll_with_delta(egui::vec2(delta, 0.0));
                         }
                         ui.horizontal(|ui| {
+                            let left_lbl = if self.ui.show_left_rail {
+                                "◧ Hide Parts"
+                            } else {
+                                "◧ Parts"
+                            };
+                            if ui
+                                .selectable_label(self.ui.show_left_rail, left_lbl)
+                                .clicked()
+                            {
+                                self.ui.show_left_rail = !self.ui.show_left_rail;
+                            }
+                            ui.separator();
                             if ui
                                 .button(format!("{} Clear Tool", crate::editor::theme::ICON_CLEAR))
                                 .clicked()
@@ -588,14 +684,7 @@ impl Editor {
                             ui.separator();
                             if !self.canvas.inspection_path.is_empty() {
                                 if ui.button("← Exit Inspection").clicked() {
-                                    self.canvas.inspection_path.pop();
-                                    if let Some((stashed_pan, stashed_zoom)) =
-                                        self.canvas.inspection_camera_stack.pop()
-                                    {
-                                        self.canvas.pan = stashed_pan;
-                                        self.canvas.zoom = stashed_zoom;
-                                    }
-                                    self.canvas.selected_comp_id = None;
+                                    self.exit_inspection_step();
                                 }
                                 ui.separator();
                             }
@@ -611,10 +700,15 @@ impl Editor {
                                 self.engine.is_playing = !self.engine.is_playing;
                             }
                             if ui.button(format!("{} Step", theme::ICON_STOP)).clicked() {
-                                let budget_multiplier = 100;
-                                match self.engine.simulator.propagate_events(budget_multiplier) {
-                                    Ok(_) => self.engine.propagation_error = None,
-                                    Err(e) => self.engine.propagation_error = Some(e),
+                                if let Some(ref worker) = self.engine.worker {
+                                    worker.send(crate::engine::worker::SimCommand::StepOnce);
+                                } else {
+                                    let budget_multiplier = 100;
+                                    match self.engine.simulator.propagate_events(budget_multiplier)
+                                    {
+                                        Ok(_) => self.engine.propagation_error = None,
+                                        Err(e) => self.engine.propagation_error = Some(e),
+                                    }
                                 }
                             }
 
@@ -764,16 +858,111 @@ impl Editor {
                                     self.ui.temp_ui_scale = self.ui.ui_scale;
                                 }
                             }
+                            ui.separator();
+                            if ui
+                                .selectable_label(self.ui.show_logic_analyzer, "〰 Waves")
+                                .on_hover_text("Toggle Logic Analyzer Waveform Drawer")
+                                .clicked()
+                            {
+                                self.ui.show_logic_analyzer = !self.ui.show_logic_analyzer;
+                            }
+                            if ui
+                                .button("⌘ Cmds")
+                                .on_hover_text("Command Palette (Ctrl+K)")
+                                .clicked()
+                            {
+                                self.ui.show_command_palette = !self.ui.show_command_palette;
+                                self.ui.command_palette_query.clear();
+                            }
+                            let right_lbl = if self.ui.show_right_rail {
+                                "◨ Hide Inspector"
+                            } else {
+                                "◨ Inspector"
+                            };
+                            if ui
+                                .selectable_label(self.ui.show_right_rail, right_lbl)
+                                .clicked()
+                            {
+                                self.ui.show_right_rail = !self.ui.show_right_rail;
+                            }
                         });
                     });
                 });
             });
 
-        // 2. Left Catalog Panel
-        if self.canvas.inspection_path.is_empty() {
+        // Optional Document Tabs & Inspection Breadcrumbs Strip
+        if self.canvas.open_tabs.len() > 1 || !self.canvas.inspection_path.is_empty() {
+            let mut switch_target = None;
+            let mut close_tab_idx = None;
+            let mut jump_depth = None;
+            egui::TopBottomPanel::top("workspace_tabs_panel")
+                .frame(panel_frame.inner_margin(egui::Margin::symmetric(10, 4)))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        let tabs = self.canvas.open_tabs.clone();
+                        for tab in tabs {
+                            let active = self.canvas.editing_target == tab;
+                            match tab {
+                                crate::editor::state::EditingTarget::MainCanvas => {
+                                    if ui.selectable_label(active, "Main Canvas").clicked() {
+                                        switch_target = Some(tab);
+                                    }
+                                }
+                                crate::editor::state::EditingTarget::LibraryChip(bp_idx) => {
+                                    let name = self
+                                        .engine
+                                        .library
+                                        .get(bp_idx)
+                                        .map(|b| b.name.as_str())
+                                        .unwrap_or("Chip");
+                                    if ui
+                                        .selectable_label(active, format!("Chip: {name}"))
+                                        .clicked()
+                                    {
+                                        switch_target = Some(tab);
+                                    }
+                                    if ui.small_button("×").clicked() {
+                                        close_tab_idx = Some(bp_idx);
+                                    }
+                                }
+                            }
+                        }
+
+                        if !self.canvas.inspection_path.is_empty() {
+                            ui.separator();
+                            if ui.button("Root").clicked() {
+                                jump_depth = Some(0);
+                            }
+                            for (depth, &comp_id) in self.canvas.inspection_path.iter().enumerate()
+                            {
+                                ui.label("›");
+                                let label = self
+                                    .get_component(comp_id)
+                                    .map(|c| c.label.clone())
+                                    .unwrap_or_else(|| format!("IC#{comp_id}"));
+                                if ui.button(label).clicked() {
+                                    jump_depth = Some(depth + 1);
+                                }
+                            }
+                        }
+                    });
+                });
+            if let Some(d) = jump_depth {
+                self.jump_to_inspection_depth(d);
+            }
+            if let Some(t) = switch_target {
+                self.switch_to_tab(t);
+            }
+            if let Some(idx) = close_tab_idx {
+                self.close_blueprint_tab(idx);
+            }
+        }
+
+        // 2. Left Collapsible Toolbox Rail
+        if self.ui.show_left_rail && self.canvas.inspection_path.is_empty() {
             egui::SidePanel::left("catalog_panel")
-                .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(12.0))
-                .min_width(180.0)
+                .frame(panel_frame.inner_margin(10.0))
+                .min_width(190.0)
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         self.draw_catalog_ui(ui);
@@ -781,21 +970,206 @@ impl Editor {
                 });
         }
 
-        // 3. Right Properties Panel
-        egui::SidePanel::right("properties_panel")
-            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(12.0))
-            .min_width(240.0)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.draw_properties_ui(ui);
+        // 3. Right Collapsible Properties Inspector Rail
+        if self.ui.show_right_rail {
+            egui::SidePanel::right("properties_panel")
+                .frame(panel_frame.inner_margin(10.0))
+                .min_width(240.0)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        self.draw_properties_ui(ui);
+                    });
                 });
-            });
+        }
+
+        // 4. Collapsible Bottom Logic Analyzer Waveform Drawer
+        if self.ui.show_logic_analyzer {
+            self.draw_logic_analyzer_drawer(ctx, panel_frame);
+        }
 
         // Cache the actual canvas viewport (remaining area) in logical pixels.
         let r = ctx.available_rect();
         self.ui
             .canvas_viewport
             .replace((r.min.x, r.min.y, r.width(), r.height()));
+    }
+
+    fn draw_logic_analyzer_drawer(&mut self, ctx: &egui::Context, panel_frame: egui::Frame) {
+        let mut unpin_idx = None;
+        let samples = self.recorded_probe_samples();
+        egui::TopBottomPanel::bottom("logic_analyzer_drawer")
+            .frame(panel_frame.inner_margin(egui::Margin::symmetric(12, 8)))
+            .resizable(true)
+            .default_height(150.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(
+                        egui::RichText::new("〰 Logic Analyzer")
+                            .size(14.0)
+                            .color(theme::SIGNAL_HIGH.egui()),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "({} probes • {} samples)",
+                            self.engine.pinned_probes.len(),
+                            samples.len()
+                        ))
+                        .small()
+                        .color(theme::TEXT_SECONDARY.egui()),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(theme::ICON_CLOSE).clicked() {
+                            self.ui.show_logic_analyzer = false;
+                        }
+                    });
+                });
+                ui.separator();
+
+                if self.engine.pinned_probes.is_empty() {
+                    ui.label(
+                        egui::RichText::new(
+                            "Select an Input/Output/Clock in Inspector and click 'Pin Signal Probe' to capture live waveforms.",
+                        )
+                        .color(theme::TEXT_SECONDARY.egui()),
+                    );
+                } else {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for (p_idx, probe) in self.engine.pinned_probes.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("×").clicked() {
+                                    unpin_idx = Some(p_idx);
+                                }
+                                ui.add_sized(
+                                    [84.0, 22.0],
+                                    egui::Label::new(
+                                        egui::RichText::new(&probe.label)
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(theme::TEXT_PRIMARY.egui()),
+                                    ),
+                                );
+                                let wave_w = ui.available_width().max(120.0);
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(wave_w, 22.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter()
+                                    .rect_filled(rect, 3.0, theme::BG_CANVAS.egui());
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    3.0,
+                                    egui::Stroke::new(1.0, theme::BORDER_SUBTLE.egui()),
+                                    egui::StrokeKind::Middle,
+                                );
+
+                                if !samples.is_empty() {
+                                    let count = samples.len();
+                                    let step_x = rect.width() / count as f32;
+                                    let y_hi = rect.top() + 4.0;
+                                    let y_mid = rect.center().y;
+                                    let y_lo = rect.bottom() - 4.0;
+                                    let state_y = |s: u8| match s {
+                                        0b10 => y_hi,
+                                        0b01 => y_lo,
+                                        _ => y_mid,
+                                    };
+                                    for (s_i, (_, vals)) in samples.iter().enumerate() {
+                                        let sig = vals.get(p_idx).copied().unwrap_or(0b00);
+                                        let col = theme::signal_color_for_state(sig).egui();
+                                        let x0 = rect.left() + s_i as f32 * step_x;
+                                        let x1 = x0 + step_x;
+                                        let y = state_y(sig);
+                                        ui.painter().line_segment(
+                                            [egui::pos2(x0, y), egui::pos2(x1, y)],
+                                            egui::Stroke::new(1.8, col),
+                                        );
+                                        if s_i > 0 {
+                                            let prev_sig = samples[s_i - 1]
+                                                .1
+                                                .get(p_idx)
+                                                .copied()
+                                                .unwrap_or(0b00);
+                                            if prev_sig != sig {
+                                                ui.painter().line_segment(
+                                                    [
+                                                        egui::pos2(x0, state_y(prev_sig)),
+                                                        egui::pos2(x0, y),
+                                                    ],
+                                                    egui::Stroke::new(1.4, col),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+        if let Some(idx) = unpin_idx {
+            self.unpin_signal_probe(idx);
+        }
+    }
+
+    fn draw_command_palette(&mut self, ctx: &egui::Context) {
+        let mut open = self.ui.show_command_palette;
+        let mut exec_id: Option<String> = None;
+        egui::Window::new("Command Palette [Ctrl+K]")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 72.0))
+            .fixed_size(egui::vec2(440.0, 320.0))
+            .show(ctx, |ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.ui.command_palette_query)
+                        .hint_text("Type a command, tool, or custom chip name...")
+                        .desired_width(f32::INFINITY),
+                );
+                edit.request_focus();
+
+                let entries = self.command_palette_entries(&self.ui.command_palette_query);
+                if ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    && let Some(first) = entries.first()
+                {
+                    exec_id = Some(first.id.clone());
+                }
+
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for entry in entries {
+                        let row = ui.horizontal(|ui| {
+                            let resp = ui.selectable_label(false, &entry.title);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if let Some(sc) = entry.shortcut {
+                                        ui.label(
+                                            egui::RichText::new(sc)
+                                                .small()
+                                                .monospace()
+                                                .color(theme::SIGNAL_HIGH.egui()),
+                                        );
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(&entry.category)
+                                            .small()
+                                            .color(theme::TEXT_SECONDARY.egui()),
+                                    );
+                                },
+                            );
+                            resp
+                        });
+                        if row.inner.clicked() {
+                            exec_id = Some(entry.id);
+                        }
+                    }
+                });
+            });
+        self.ui.show_command_palette = open;
+        if let Some(id) = exec_id {
+            self.execute_command_palette_item(&id);
+        }
     }
 
     fn draw_settings_dialog(&mut self, ctx: &egui::Context) {

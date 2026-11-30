@@ -117,7 +117,7 @@ impl Editor {
             let driver = self.trace_local_driver(node, blueprint, path);
 
             match driver {
-                OutputSource::DrivenByGate(g_idx) => self.engine.simulator.get_state(g_idx),
+                OutputSource::DrivenByGate(g_idx) => self.read_gate_state(g_idx),
                 OutputSource::PassedThrough(in_idx) => {
                     let parent_node = TraceNode::CompInput {
                         component_idx: comp_id_in_parent,
@@ -209,7 +209,7 @@ impl Editor {
             let driver = self.trace_local_driver(node, blueprint, path);
 
             match driver {
-                OutputSource::DrivenByGate(g_idx) => self.engine.simulator.get_raw_state(g_idx),
+                OutputSource::DrivenByGate(g_idx) => self.read_gate_raw_state(g_idx),
                 OutputSource::PassedThrough(in_idx) => {
                     let parent_node = TraceNode::CompInput {
                         component_idx: comp_id_in_parent,
@@ -262,6 +262,27 @@ impl Editor {
                             .and_then(|node| node.gate_idx)
                         {
                             OutputSource::DrivenByGate(gate_idx)
+                        } else if let Some(&top_comp_id) = path.first()
+                            && let Some(top_node) =
+                                self.engine.instance_tree.sub_instances.get(&top_comp_id)
+                            && let (Some(base), Some(bp_idx)) =
+                                (top_node.base_gate, top_node.blueprint_idx)
+                            && let Some(tmpl) = self
+                                .engine
+                                .raw_template_cache
+                                .get(&bp_idx)
+                                .or_else(|| self.engine.template_cache.get(&bp_idx))
+                            && let Some(rel_gate) = tmpl.resolve_component_gate(
+                                &path[1..],
+                                *component_idx,
+                                if self.engine.raw_template_cache.contains_key(&bp_idx) {
+                                    &self.engine.raw_template_cache
+                                } else {
+                                    &self.engine.template_cache
+                                },
+                            )
+                        {
+                            OutputSource::DrivenByGate(base + rel_gate)
                         } else {
                             OutputSource::Floating
                         }
@@ -277,6 +298,33 @@ impl Editor {
                                 outputs[*port_idx]
                             } else {
                                 OutputSource::Floating
+                            }
+                        } else if let Some(&top_comp_id) = path.first()
+                            && let Some(top_node) =
+                                self.engine.instance_tree.sub_instances.get(&top_comp_id)
+                            && let (Some(base), Some(bp_idx)) =
+                                (top_node.base_gate, top_node.blueprint_idx)
+                            && let Some(tmpl) = self
+                                .engine
+                                .raw_template_cache
+                                .get(&bp_idx)
+                                .or_else(|| self.engine.template_cache.get(&bp_idx))
+                            && let Some(outs) = tmpl.resolve_subchip_outputs(
+                                &path[1..],
+                                *component_idx,
+                                if self.engine.raw_template_cache.contains_key(&bp_idx) {
+                                    &self.engine.raw_template_cache
+                                } else {
+                                    &self.engine.template_cache
+                                },
+                            )
+                        {
+                            match outs.get(*port_idx).copied() {
+                                Some(OutputSource::DrivenByGate(rel)) => {
+                                    OutputSource::DrivenByGate(base + rel)
+                                }
+                                Some(other) => other,
+                                None => OutputSource::Floating,
                             }
                         } else {
                             OutputSource::Floating

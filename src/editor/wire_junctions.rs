@@ -26,6 +26,8 @@ pub struct VerticalSeg {
 pub struct WireIntersection {
     pub point: Vec2,
     pub junction_type: JunctionType,
+    pub primary_conn: VisualConnection,
+    pub lower_conn: Option<VisualConnection>,
     pub upper_conn: Option<VisualConnection>,
     /// Direction of the "upper" wire at this crossing (for drawing the bridge arc).
     /// Only meaningful for Crossing type. true = horizontal upper wire, false = vertical.
@@ -49,11 +51,12 @@ impl Editor {
     pub fn get_connection_style(&self, conn: &VisualConnection) -> (Color, f32) {
         let wire_state = self.get_raw_wire_state(conn.src_comp_id, conn.src_port);
 
-        let (base_color, thickness, _) = match wire_state {
-            0b00 => (theme::ACCENT_GENERIC.mq(), 1.3 * self.canvas.zoom, false),
-            0b01 => (theme::ACCENT_INACTIVE.mq(), 1.6 * self.canvas.zoom, false),
-            0b10 => (theme::ACCENT_PRIMARY.mq(), 2.2 * self.canvas.zoom, true),
-            _ => (theme::COMP_NAND.mq(), 2.8 * self.canvas.zoom, true),
+        let base_color = theme::signal_color_for_state(wire_state).mq();
+        let thickness = match wire_state {
+            0b00 => 1.3 * self.canvas.zoom,
+            0b01 => 1.6 * self.canvas.zoom,
+            0b10 => 2.2 * self.canvas.zoom,
+            _ => 2.8 * self.canvas.zoom,
         };
         let color = self
             .circuit
@@ -75,7 +78,7 @@ impl Editor {
 
     pub fn recompute_wire_offsets(
         &mut self,
-        _affected_comps: Option<&std::collections::HashSet<usize>>,
+        affected_comps: Option<&std::collections::HashSet<usize>>,
     ) {
         #[derive(Clone)]
         struct RoutedConn {
@@ -90,9 +93,23 @@ impl Editor {
             vertical_segs: Vec<VerticalSeg>,
         }
 
-        let mut conn_data = Vec::with_capacity(self.circuit.connections.len());
+        let is_incremental = affected_comps.is_some_and(|s| !s.is_empty())
+            && self.circuit.wire_offsets.len() == self.circuit.connections.len();
+
+        let mut conn_data = Vec::with_capacity(if is_incremental {
+            16
+        } else {
+            self.circuit.connections.len()
+        });
 
         for conn in &self.circuit.connections {
+            if let Some(affected) = affected_comps
+                && is_incremental
+                && !affected.contains(&conn.src_comp_id)
+                && !affected.contains(&conn.tgt_comp_id)
+            {
+                continue;
+            }
             let src_comp = self.get_component(conn.src_comp_id);
             let tgt_comp = self.get_component(conn.tgt_comp_id);
 
@@ -176,7 +193,19 @@ impl Editor {
             })
             .collect();
 
-        // 1. Sort all connections by ideal_x to cluster into vertical routing corridors
+        // Spatial X-buckets so each wire checks only overlapping local obstacles in O(1)
+        let obs_bucket_w = 120.0_f32;
+        let mut obs_buckets: std::collections::HashMap<i32, Vec<usize>> =
+            std::collections::HashMap::with_capacity(obstacles.len());
+        for (oi, obs) in obstacles.iter().enumerate() {
+            let c0 = (obs.x1 / obs_bucket_w).floor() as i32;
+            let c1 = (obs.x2 / obs_bucket_w).floor() as i32;
+            for col in c0..=c1 {
+                obs_buckets.entry(col).or_default().push(oi);
+            }
+        }
+
+        // 1. Sort connections by ideal_x to cluster into vertical routing corridors
         conn_data.sort_by(|a, b| {
             a.ideal_x
                 .partial_cmp(&b.ideal_x)
@@ -201,13 +230,38 @@ impl Editor {
             corridors.push(vec![item]);
         }
 
-        let mut wire_offsets =
-            std::collections::HashMap::with_capacity(self.circuit.connections.len());
-        let mut wire_detours = std::collections::HashMap::new();
+        let mut wire_offsets = if is_incremental {
+            std::mem::take(&mut self.circuit.wire_offsets)
+        } else {
+            std::collections::HashMap::with_capacity(self.circuit.connections.len())
+        };
+        let mut wire_detours = if is_incremental {
+            let mut prev = std::mem::take(&mut self.circuit.wire_detours);
+            if let Some(affected) = affected_comps {
+                prev.retain(|c, _| {
+                    !affected.contains(&c.src_comp_id) && !affected.contains(&c.tgt_comp_id)
+                });
+            }
+            prev
+        } else {
+            std::collections::HashMap::new()
+        };
         let mut grid: std::collections::HashMap<
             (i32, i32),
             Vec<(usize, VerticalSeg, VisualConnection)>,
-        > = std::collections::HashMap::new();
+        > = if is_incremental {
+            let mut prev = std::mem::take(&mut self.circuit.wire_lane_grid);
+            if let Some(affected) = affected_comps {
+                for cell_vec in prev.values_mut() {
+                    cell_vec.retain(|(_, _, c)| {
+                        !affected.contains(&c.src_comp_id) && !affected.contains(&c.tgt_comp_id)
+                    });
+                }
+            }
+            prev
+        } else {
+            std::collections::HashMap::new()
+        };
         let cell_size_y = 100.0;
         let cell_size_x = 20.0;
         let lane_spacing = 8.0_f32;
@@ -343,7 +397,23 @@ impl Editor {
                             let mut block_bottom = f32::NEG_INFINITY;
                             let mut hit_obstacle = false;
 
-                            for obs in &obstacles {
+                            let min_col =
+                                ((item.src_pos.x.min(mid_x) - 20.0) / obs_bucket_w).floor() as i32;
+                            let max_col =
+                                ((item.tgt_pos.x.max(mid_x) + 20.0) / obs_bucket_w).floor() as i32;
+                            let mut local_obs_indices = Vec::new();
+                            for col in min_col..=max_col {
+                                if let Some(bucket) = obs_buckets.get(&col) {
+                                    for &oi in bucket {
+                                        if !local_obs_indices.contains(&oi) {
+                                            local_obs_indices.push(oi);
+                                        }
+                                    }
+                                }
+                            }
+
+                            for &oi in &local_obs_indices {
+                                let obs = &obstacles[oi];
                                 if obs.id == item.conn.src_comp_id
                                     || obs.id == item.conn.tgt_comp_id
                                 {
@@ -380,7 +450,8 @@ impl Editor {
 
                                 // Expand candidate channels if another intermediate obstacle sits at cand_top / cand_bot
                                 for _pass in 0..4 {
-                                    for obs in &obstacles {
+                                    for &oi in &local_obs_indices {
+                                        let obs = &obstacles[oi];
                                         if obs.id == item.conn.src_comp_id
                                             || obs.id == item.conn.tgt_comp_id
                                         {
@@ -434,6 +505,8 @@ impl Editor {
         self.circuit.wire_offsets = wire_offsets;
         self.circuit.wire_detours = wire_detours;
         self.circuit.wire_lane_grid = grid;
+        self.canvas.last_wire_recompute_was_incremental = is_incremental;
+        self.canvas.bump_topology_epoch();
     }
 
     pub fn get_blueprint_connection_routing_offset(
@@ -582,17 +655,35 @@ impl Editor {
         Self::compute_wire_segments_screen(src_pos, tgt_pos, routing_offset, tgt_port, 1.0)
     }
 
-    /// Find all wire intersections (T-junctions and orthogonal crossings) across visible connections.
+    /// Find all wire intersections (T-junctions and orthogonal crossings) across visible connections (screen space).
     pub fn find_wire_intersections(
         &self,
         visible_wires: &[&VisualConnection],
     ) -> Vec<WireIntersection> {
-        let mut all_segments = Vec::new();
-        let mut seg_id_counter = 0;
-
         let sw = self.screen_width();
         let sh = self.screen_height();
         let screen_rect = Rect::new(-20.0, -20.0, sw + 40.0, sh + 40.0);
+        self.find_wire_intersections_in_space(visible_wires, screen_rect, false)
+    }
+
+    /// Find all wire intersections in invariant world coordinates (pan/zoom/state independent) for caching.
+    pub fn find_wire_intersections_world(
+        &self,
+        visible_wires: &[&VisualConnection],
+        world_bounds: Rect,
+    ) -> Vec<WireIntersection> {
+        self.find_wire_intersections_in_space(visible_wires, world_bounds, true)
+    }
+
+    fn find_wire_intersections_in_space(
+        &self,
+        visible_wires: &[&VisualConnection],
+        cull_rect: Rect,
+        world_space: bool,
+    ) -> Vec<WireIntersection> {
+        let mut all_segments = Vec::new();
+        let mut seg_id_counter = 0;
+        let eval_zoom = if world_space { 1.0 } else { self.canvas.zoom };
 
         for (conn_idx, &wire) in visible_wires.iter().enumerate() {
             let src_comp = self.get_component(wire.src_comp_id);
@@ -600,20 +691,32 @@ impl Editor {
 
             if let (Some(src), Some(tgt)) = (src_comp, tgt_comp) {
                 let (src_p, tgt_p) = self.get_connection_ports(wire, src, tgt);
-                let src_pos = self.to_screen_space(src_p);
-                let tgt_pos = self.to_screen_space(tgt_p);
+                let src_pos = if world_space {
+                    src_p
+                } else {
+                    self.to_screen_space(src_p)
+                };
+                let tgt_pos = if world_space {
+                    tgt_p
+                } else {
+                    self.to_screen_space(tgt_p)
+                };
 
                 let offset = self.get_connection_routing_offset(wire);
-                let detour_y_screen = self
-                    .get_connection_detour_y(wire)
-                    .map(|dy| self.to_screen_space(Vec2::new(0.0, dy)).y);
+                let detour_y = self.get_connection_detour_y(wire).map(|dy| {
+                    if world_space {
+                        dy
+                    } else {
+                        self.to_screen_space(Vec2::new(0.0, dy)).y
+                    }
+                });
                 let segments = Self::compute_wire_segments_screen_with_detour(
                     src_pos,
                     tgt_pos,
                     offset,
-                    detour_y_screen,
+                    detour_y,
                     wire.tgt_port,
-                    self.canvas.zoom,
+                    eval_zoom,
                 );
 
                 for (a, b) in segments {
@@ -626,10 +729,10 @@ impl Editor {
                     let max_y = a.y.max(b.y);
 
                     // Frustum Culling
-                    if min_x > screen_rect.right()
-                        || max_x < screen_rect.left()
-                        || min_y > screen_rect.bottom()
-                        || max_y < screen_rect.top()
+                    if min_x > cull_rect.right()
+                        || max_x < cull_rect.left()
+                        || min_y > cull_rect.bottom()
+                        || max_y < cull_rect.top()
                     {
                         continue;
                     }
@@ -646,7 +749,7 @@ impl Editor {
         }
 
         // Spatial Grid for O(N) intersection search
-        let cell_size = (50.0 * self.canvas.zoom).max(4.0);
+        let cell_size = (50.0 * eval_zoom).max(4.0);
         let mut grid: std::collections::HashMap<(i32, i32), Vec<IdentifiedSegment>> =
             std::collections::HashMap::new();
 
@@ -676,10 +779,9 @@ impl Editor {
         let mut checked_pairs: std::collections::HashSet<(usize, usize)> =
             std::collections::HashSet::new();
 
-        let zoom = self.canvas.zoom;
-        let bucket_eps = (3.0 * zoom).max(1.0);
-        let crossing_margin = (5.0 * zoom).max(2.0);
-        let junction_tol = (2.0 * zoom).max(0.75);
+        let bucket_eps = (3.0 * eval_zoom).max(1.0);
+        let crossing_margin = (5.0 * eval_zoom).max(2.0);
+        let junction_tol = (2.0 * eval_zoom).max(0.75);
 
         for cell in grid.values() {
             for i in 0..cell.len() {
@@ -737,6 +839,8 @@ impl Editor {
                                 intersections.push(WireIntersection {
                                     point,
                                     junction_type: JunctionType::Connected,
+                                    primary_conn: *conn_i,
+                                    lower_conn: None,
                                     upper_horizontal: true,
                                     upper_conn: None,
                                     lower_color: color,
@@ -781,6 +885,8 @@ impl Editor {
                         intersections.push(WireIntersection {
                             point,
                             junction_type: JunctionType::Crossing,
+                            primary_conn: *upper_conn,
+                            lower_conn: Some(*lower_conn),
                             upper_horizontal: true,
                             upper_conn: Some(*upper_conn),
                             lower_color,
@@ -801,6 +907,22 @@ impl Editor {
             if int.junction_type == JunctionType::Connected {
                 let radius = (int.upper_thickness * 1.45).max(3.2 * self.canvas.zoom);
                 draw_circle_filled(painter, int.point.x, int.point.y, radius, int.upper_color);
+            }
+        }
+    }
+
+    /// Draws cached world-space T-junction solder dots with live 4-state signal colors.
+    pub fn draw_wire_junctions_world(
+        &self,
+        painter: &egui::Painter,
+        intersections: &[WireIntersection],
+    ) {
+        for int in intersections {
+            if int.junction_type == JunctionType::Connected {
+                let (color, thickness) = self.get_connection_style(&int.primary_conn);
+                let screen_pt = self.to_screen_space(int.point);
+                let radius = (thickness * 1.45).max(3.2 * self.canvas.zoom);
+                draw_circle_filled(painter, screen_pt.x, screen_pt.y, radius, color);
             }
         }
     }

@@ -11,8 +11,24 @@ impl Editor {
     ) {
         self.canvas.hovered_port = None;
         if !egui_wants_pointer && self.canvas.inspection_path.is_empty() {
+            if self.canvas.spatial_grid.item_cells.len() != self.circuit.components.len() {
+                self.rebuild_comp_map();
+                self.rebuild_spatial_grid();
+            }
+            let margin = (35.0 / self.canvas.zoom.max(0.05)).max(30.0);
+            let query_rect = crate::editor::math::Rect::new(
+                mouse_pos_world.x - margin,
+                mouse_pos_world.y - margin,
+                margin * 2.0,
+                margin * 2.0,
+            );
+            let candidates = self.canvas.spatial_grid.query_rect(query_rect);
+
             let mut hovered_chip = false;
-            for comp in &self.circuit.components {
+            for &comp_id in &candidates {
+                let Some(comp) = self.get_component(comp_id) else {
+                    continue;
+                };
                 if comp.comp_type == ComponentType::Junction {
                     continue;
                 }
@@ -29,7 +45,11 @@ impl Editor {
 
             if !hovered_chip {
                 let mut closest_dist = 25.0;
-                for comp in &self.circuit.components {
+                let mut best_port = None;
+                for &comp_id in &candidates {
+                    let Some(comp) = self.get_component(comp_id) else {
+                        continue;
+                    };
                     if comp.comp_type == ComponentType::Junction {
                         let a = self.to_screen_space(comp.input_port_pos(0, 1));
                         let b = self.to_screen_space(comp.output_port_pos(0, 1));
@@ -52,7 +72,7 @@ impl Editor {
                             } else {
                                 false
                             };
-                            self.canvas.hovered_port = Some((comp.id, 0, want_input));
+                            best_port = Some((comp.id, 0, want_input));
                         }
                         continue;
                     }
@@ -68,7 +88,7 @@ impl Editor {
                         let dist = screen_port_pos.distance(mouse_pos_screen);
                         if dist < closest_dist {
                             closest_dist = dist;
-                            self.canvas.hovered_port = Some((comp.id, i, true));
+                            best_port = Some((comp.id, i, true));
                         }
                     }
 
@@ -78,10 +98,11 @@ impl Editor {
                         let dist = screen_port_pos.distance(mouse_pos_screen);
                         if dist < closest_dist {
                             closest_dist = dist;
-                            self.canvas.hovered_port = Some((comp.id, o, false));
+                            best_port = Some((comp.id, o, false));
                         }
                     }
                 }
+                self.canvas.hovered_port = best_port;
             }
         }
     }

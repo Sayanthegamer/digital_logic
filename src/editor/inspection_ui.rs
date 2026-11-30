@@ -422,21 +422,26 @@ impl Editor {
             }
         }
 
-        // Draw info overlay
+        // Draw info overlay inside the visible canvas viewport
+        let (vp_x, vp_y) = self
+            .ui
+            .canvas_viewport
+            .map(|(x, y, _, _)| (x, y))
+            .unwrap_or((0.0, 44.0));
         let title = format!("LOOK INSIDE: {}", blueprint.name);
         draw_text_label(
             painter,
             &title,
-            15.0,
-            60.0,
+            vp_x + 15.0,
+            vp_y + 24.0,
             16.0,
             theme::ACCENT_PRIMARY.mq_with_alpha(0.95),
         );
         draw_text_label(
             painter,
             "Inspection Mode (Read-Only) | Drag right-click to pan | Scroll to zoom",
-            15.0,
-            80.0,
+            vp_x + 15.0,
+            vp_y + 44.0,
             12.0,
             theme::TEXT_SECONDARY.mq_with_alpha(0.8),
         );

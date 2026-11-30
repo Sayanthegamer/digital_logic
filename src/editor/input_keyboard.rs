@@ -5,18 +5,39 @@ use crate::engine::ComponentType;
 
 impl Editor {
     pub fn handle_keyboard_shortcuts(&mut self, egui_wants_keyboard: bool) {
-        if !egui_wants_keyboard {
-            let fi = self.canvas.frame_input.clone();
+        let fi = self.canvas.frame_input.clone();
+        self.canvas.xray_peek = fi.alt_down;
 
+        if fi.ctrl_down && fi.k_pressed {
+            self.ui.show_command_palette = !self.ui.show_command_palette;
+            if self.ui.show_command_palette {
+                self.ui.command_palette_query.clear();
+            }
+            return;
+        }
+
+        if !egui_wants_keyboard {
             if fi.space_pressed {
                 self.engine.is_playing = !self.engine.is_playing;
             }
             if fi.c_pressed {
                 self.compile();
             }
+            if fi.f_pressed && !self.circuit.components.is_empty() {
+                let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
+                let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
+                for c in &self.circuit.components {
+                    min_x = min_x.min(c.pos.x);
+                    min_y = min_y.min(c.pos.y);
+                    max_x = max_x.max(c.pos.x + c.width);
+                    max_y = max_y.max(c.pos.y + c.height);
+                }
+                self.focus_bounds_smooth(Vec2::new(min_x, min_y), Vec2::new(max_x, max_y));
+            }
             if fi.escape_pressed {
                 self.canvas.selected_tool = None;
                 self.canvas.selected_comp_id = None;
+                self.ui.show_command_palette = false;
             }
             if fi.ctrl_down && fi.s_pressed {
                 self.save_project();
@@ -25,9 +46,7 @@ impl Editor {
                 self.load_project();
             }
             if fi.g_pressed {
-                println!("--- STARTING GRID VERIFICATION ---");
                 self.verify_grid();
-                println!("--- FINISHED GRID VERIFICATION ---");
             }
             if fi.f11_pressed {
                 self.generate_hot_reload_test();
@@ -49,7 +68,7 @@ impl Editor {
             if fi.key3_or_n_pressed {
                 self.canvas.selected_tool = Some(ActiveTool::PlaceComponent(ComponentType::Nand));
             }
-            if fi.key4_or_k_pressed {
+            if fi.key4_or_k_pressed && !fi.ctrl_down {
                 self.canvas.selected_tool = Some(ActiveTool::PlaceComponent(ComponentType::Clock));
             }
             if fi.key5_or_t_pressed {
@@ -83,8 +102,8 @@ impl Editor {
                     && comp.comp_type == ComponentType::Input
                     && let Some(&gate_idx) = self.engine.visual_to_sim_map.get(&comp_id)
                 {
-                    let curr_val = self.engine.simulator.get_state(gate_idx);
-                    self.engine.simulator.set_input(gate_idx, !curr_val);
+                    let curr_val = self.read_gate_state(gate_idx);
+                    self.set_input_and_sync(gate_idx, !curr_val);
                 }
             }
         }

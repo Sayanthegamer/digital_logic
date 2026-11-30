@@ -142,7 +142,7 @@ impl Editor {
                                         ui.label("Width (bits):");
                                         let mut width = comp.bus_width();
                                         let response = ui.add(
-                                            egui::Slider::new(&mut width, 2..=16).text("bits"),
+                                            egui::Slider::new(&mut width, 2..=64).text("bits"),
                                         );
                                         if response.drag_started() {
                                             trigger_history = true;
@@ -153,6 +153,20 @@ impl Editor {
                                         ui.end_row();
                                     });
                             });
+                    }
+
+                    let mut pin_probe_req: Option<(usize, String)> = None;
+                    let mut swap_pins_req: Option<(usize, bool, usize, usize)> = None;
+                    if matches!(
+                        comp.comp_type,
+                        ComponentType::Input
+                            | ComponentType::Output
+                            | ComponentType::Clock
+                            | ComponentType::Nand
+                            | ComponentType::TriStateBuffer
+                    ) && ui.button("〰 Pin Signal Probe").clicked()
+                    {
+                        pin_probe_req = Some((comp.id, comp.label.clone()));
                     }
 
                     if let ComponentType::SubChip(bp_idx) = comp.comp_type {
@@ -170,9 +184,68 @@ impl Editor {
                                     .button(format!("{} Edit Blueprint", theme::ICON_EDIT))
                                     .clicked()
                                 {
-                                    self.unpack_blueprint_to_canvas(bp_idx);
+                                    self.open_blueprint_tab(bp_idx);
                                 }
                             });
+
+                        if let Some(bp) = self.engine.library.get(bp_idx)
+                            && (bp.inputs > 1 || bp.outputs > 1)
+                        {
+                            ui.add_space(4.0);
+                            egui::CollapsingHeader::new("IC Pin Order")
+                                .default_open(false)
+                                .show(ui, |ui| {
+                                    if bp.inputs > 1 {
+                                        ui.label("Inputs:");
+                                        for i in 0..bp.inputs {
+                                            let pname = bp
+                                                .input_names
+                                                .get(i)
+                                                .map(|s| s.as_str())
+                                                .unwrap_or("IN");
+                                            ui.horizontal(|ui| {
+                                                ui.label(format!("{i}: {pname}"));
+                                                if i > 0 && ui.small_button("↑").clicked() {
+                                                    swap_pins_req = Some((bp_idx, true, i, i - 1));
+                                                }
+                                                if i + 1 < bp.inputs
+                                                    && ui.small_button("↓").clicked()
+                                                {
+                                                    swap_pins_req = Some((bp_idx, true, i, i + 1));
+                                                }
+                                            });
+                                        }
+                                    }
+                                    if bp.outputs > 1 {
+                                        ui.label("Outputs:");
+                                        for o in 0..bp.outputs {
+                                            let pname = bp
+                                                .output_names
+                                                .get(o)
+                                                .map(|s| s.as_str())
+                                                .unwrap_or("OUT");
+                                            ui.horizontal(|ui| {
+                                                ui.label(format!("{o}: {pname}"));
+                                                if o > 0 && ui.small_button("↑").clicked() {
+                                                    swap_pins_req = Some((bp_idx, false, o, o - 1));
+                                                }
+                                                if o + 1 < bp.outputs
+                                                    && ui.small_button("↓").clicked()
+                                                {
+                                                    swap_pins_req = Some((bp_idx, false, o, o + 1));
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
+                        }
+                    }
+
+                    if let Some((cid, lbl)) = pin_probe_req {
+                        self.pin_signal_probe(cid, 0, lbl);
+                    }
+                    if let Some((bp_idx, is_in, a, b)) = swap_pins_req {
+                        self.swap_blueprint_ports(bp_idx, is_in, a, b);
                     }
 
                     ui.add_space(5.0);
@@ -185,12 +258,7 @@ impl Editor {
             }
 
             if do_inspection && let Some(sel_id) = self.canvas.selected_comp_id {
-                self.canvas
-                    .inspection_camera_stack
-                    .push((self.canvas.pan, self.canvas.zoom));
-                self.canvas.inspection_path.push(sel_id);
-                self.canvas.selected_comp_id = None;
-                self.center_camera_on_inspection_view();
+                self.enter_inspection_for(sel_id);
             }
 
             if (new_label.is_some() || new_period.is_some() || new_bus_width.is_some())

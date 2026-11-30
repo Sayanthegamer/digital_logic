@@ -34,10 +34,24 @@ impl Editor {
                 let mut best_dy = 0.0;
                 let mut min_dy_dist = 10.0;
 
-                for other in &self.circuit.components {
-                    if self.canvas.selected_comp_ids.contains(&other.id) {
+                let (sw, sh) = self.ui.screen_size;
+                let tl = self.to_world_space(Vec2::new(0.0, 0.0));
+                let br = self.to_world_space(Vec2::new(sw.max(800.0), sh.max(600.0)));
+                let search_rect = Rect::new(
+                    tl.x.min(raw_x) - 400.0,
+                    tl.y.min(raw_y) - 400.0,
+                    (br.x - tl.x).abs() + 800.0,
+                    (br.y - tl.y).abs() + 800.0,
+                );
+                let nearby = self.canvas.spatial_grid.query_rect(search_rect);
+
+                for &other_id in &nearby {
+                    if self.canvas.selected_comp_ids.contains(&other_id) {
                         continue;
                     }
+                    let Some(other) = self.get_component(other_id) else {
+                        continue;
+                    };
 
                     let o_left = other.pos.x;
                     let o_right = other.pos.x + other.width;
@@ -96,9 +110,16 @@ impl Editor {
 
             let shift_pressed = self.canvas.frame_input.shift_down;
 
-            if !self.canvas.drag_snapshot_pushed {
-                self.push_history_snapshot();
-                self.canvas.drag_snapshot_pushed = true;
+            if !self.canvas.drag_snapshot_pushed && shift_pressed {
+                // Only capture snapshot on Junction shift-resize; standard moves push MoveComponents on release
+                let resizing_junc = self.canvas.drag_start_positions.keys().any(|&id| {
+                    self.get_component(id)
+                        .is_some_and(|c| c.comp_type == crate::engine::ComponentType::Junction)
+                });
+                if resizing_junc {
+                    self.push_history_snapshot();
+                    self.canvas.drag_snapshot_pushed = true;
+                }
             }
 
             let drag_offset = self.canvas.drag_offset;
@@ -191,10 +212,24 @@ impl Editor {
                 let c_bottom = c.pos.y + c.height;
                 let c_cy = c.pos.y + c.height / 2.0;
 
-                for other in &self.circuit.components {
-                    if self.canvas.selected_comp_ids.contains(&other.id) {
+                let (sw, sh) = self.ui.screen_size;
+                let tl = self.to_world_space(Vec2::new(0.0, 0.0));
+                let br = self.to_world_space(Vec2::new(sw.max(800.0), sh.max(600.0)));
+                let search_rect = Rect::new(
+                    tl.x.min(c.pos.x) - 200.0,
+                    tl.y.min(c.pos.y) - 200.0,
+                    (br.x - tl.x).abs() + 400.0,
+                    (br.y - tl.y).abs() + 400.0,
+                );
+                let nearby = self.canvas.spatial_grid.query_rect(search_rect);
+
+                for &other_id in &nearby {
+                    if self.canvas.selected_comp_ids.contains(&other_id) {
                         continue;
                     }
+                    let Some(other) = self.get_component(other_id) else {
+                        continue;
+                    };
 
                     let o_left = other.pos.x;
                     let o_right = other.pos.x + other.width;

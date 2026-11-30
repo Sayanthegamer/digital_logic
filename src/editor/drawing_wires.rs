@@ -19,11 +19,12 @@ impl Editor {
         is_bus: bool,
         gaps: &[(Vec2, f32)],
     ) {
-        let (base_color, mut thickness, is_active) = match wire_state {
-            0b00 => (theme::ACCENT_GENERIC.mq(), 1.3 * self.canvas.zoom, false),
-            0b01 => (theme::ACCENT_INACTIVE.mq(), 1.6 * self.canvas.zoom, false),
-            0b10 => (theme::ACCENT_PRIMARY.mq(), 2.2 * self.canvas.zoom, true),
-            _ => (theme::COMP_NAND.mq(), 2.8 * self.canvas.zoom, true),
+        let base_color = theme::signal_color_for_state(wire_state).mq();
+        let (mut thickness, is_active) = match wire_state {
+            0b00 => (1.3 * self.canvas.zoom, false),
+            0b01 => (1.6 * self.canvas.zoom, false),
+            0b10 => (2.2 * self.canvas.zoom, true),
+            _ => (2.8 * self.canvas.zoom, true),
         };
         if is_bus {
             thickness *= 2.2;

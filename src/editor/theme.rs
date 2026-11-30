@@ -25,19 +25,19 @@ impl ThemeColor {
 
     pub fn egui(&self) -> Color32 {
         Color32::from_rgba_unmultiplied(
-            (self.r * 255.0) as u8,
-            (self.g * 255.0) as u8,
-            (self.b * 255.0) as u8,
-            (self.a * 255.0) as u8,
+            (self.r * 255.0).round() as u8,
+            (self.g * 255.0).round() as u8,
+            (self.b * 255.0).round() as u8,
+            (self.a * 255.0).round() as u8,
         )
     }
 
     pub fn egui_with_alpha(&self, alpha: f32) -> Color32 {
         Color32::from_rgba_unmultiplied(
-            (self.r * 255.0) as u8,
-            (self.g * 255.0) as u8,
-            (self.b * 255.0) as u8,
-            (alpha.clamp(0.0, 1.0) * 255.0) as u8,
+            (self.r * 255.0).round() as u8,
+            (self.g * 255.0).round() as u8,
+            (self.b * 255.0).round() as u8,
+            (alpha.clamp(0.0, 1.0) * 255.0).round() as u8,
         )
     }
 
@@ -51,27 +51,46 @@ impl ThemeColor {
     }
 }
 
-// Backgrounds
-pub const BG_CANVAS: ThemeColor = ThemeColor::new(0.09, 0.10, 0.12, 1.0); // #171A1F
-pub const BG_PANEL: ThemeColor = ThemeColor::new(0.12, 0.13, 0.15, 1.0); // #1F2329
-pub const BORDER: ThemeColor = ThemeColor::new(0.20, 0.23, 0.26, 1.0); // #333942
+// Calibrated 3-Step Obsidian Graphite / Instrument Dark Surfaces
+pub const BG_CANVAS: ThemeColor = ThemeColor::new(0.067, 0.075, 0.094, 1.0); // #111318 Deep Grid
+pub const BG_PANEL: ThemeColor = ThemeColor::new(0.098, 0.110, 0.141, 1.0); // #191C24 Panel Chrome
+pub const BG_SURFACE: ThemeColor = ThemeColor::new(0.129, 0.145, 0.188, 1.0); // #212530 Elevated Cards
+pub const BORDER: ThemeColor = ThemeColor::new(0.180, 0.204, 0.267, 1.0); // #2E3444 Crisp Hairline
+pub const BORDER_SUBTLE: ThemeColor = ThemeColor::new(0.145, 0.165, 0.212, 1.0); // #252A36
 
-// Text
-pub const TEXT_PRIMARY: ThemeColor = ThemeColor::new(0.85, 0.88, 0.90, 1.0); // #D9E0E6
-pub const TEXT_SECONDARY: ThemeColor = ThemeColor::new(0.50, 0.55, 0.60, 1.0); // #808C99
+// Text Hierarchy
+pub const TEXT_PRIMARY: ThemeColor = ThemeColor::new(0.875, 0.902, 0.925, 1.0); // #DFE6EC
+pub const TEXT_SECONDARY: ThemeColor = ThemeColor::new(0.518, 0.569, 0.627, 1.0); // #8491A0
+
+// 4-State Electrical Signal Palette
+pub const SIGNAL_FLOATING: ThemeColor = ThemeColor::new(0.408, 0.451, 0.522, 1.0); // #687385 Hi-Z / Floating (0b00)
+pub const SIGNAL_LOW: ThemeColor = ThemeColor::new(0.212, 0.239, 0.286, 1.0); // #363D49 Low (0b01)
+pub const SIGNAL_HIGH: ThemeColor = ThemeColor::new(0.00, 0.72, 1.00, 1.0); // #00B8FF Electric Cyan High (0b10)
+pub const SIGNAL_CONTENTION: ThemeColor = ThemeColor::new(1.00, 0.18, 0.388, 1.0); // #FF2E63 Crimson Contention (0b11)
+
+#[inline]
+pub fn signal_color_for_state(state: u8) -> &'static ThemeColor {
+    match state {
+        0b00 => &SIGNAL_FLOATING,
+        0b01 => &SIGNAL_LOW,
+        0b10 => &SIGNAL_HIGH,
+        _ => &SIGNAL_CONTENTION,
+    }
+}
 
 // Accents
-pub const ACCENT_PRIMARY: ThemeColor = ThemeColor::new(0.00, 0.70, 1.00, 1.0); // #00B2FF
+pub const ACCENT_PRIMARY: ThemeColor = SIGNAL_HIGH;
 pub const ACCENT_ACTIVE: ThemeColor = ThemeColor::new(0.15, 0.85, 0.40, 1.0); // #26D966
-pub const ACCENT_ERROR: ThemeColor = ThemeColor::new(0.90, 0.22, 0.27, 1.0); // #E63946
-pub const ACCENT_INACTIVE: ThemeColor = ThemeColor::new(0.24, 0.27, 0.30, 1.0); // #3D454D
-pub const ACCENT_GENERIC: ThemeColor = ThemeColor::new(0.40, 0.45, 0.50, 1.0); // #667380
+pub const ACCENT_ERROR: ThemeColor = SIGNAL_CONTENTION;
+pub const ACCENT_INACTIVE: ThemeColor = SIGNAL_LOW;
+pub const ACCENT_GENERIC: ThemeColor = SIGNAL_FLOATING;
 
-// Component Specific
-pub const COMP_NAND: ThemeColor = ThemeColor::new(1.0, 0.55, 0.15, 1.0); // Amber orange
-pub const COMP_CLOCK: ThemeColor = ThemeColor::new(0.00, 0.70, 1.00, 1.0); // Electric cyan
-pub const COMP_SUBCHIP: ThemeColor = ThemeColor::new(0.40, 0.45, 0.85, 1.0); // Royal indigo
-pub const COMP_SEVENSEG: ThemeColor = ThemeColor::new(0.90, 0.20, 0.20, 1.0); // Red
+// Component Specific Identities
+pub const COMP_NAND: ThemeColor = ThemeColor::new(1.0, 0.55, 0.15, 1.0); // Warm Amber (#FF8C26)
+pub const COMP_CLOCK: ThemeColor = SIGNAL_HIGH; // Electric Cyan
+pub const COMP_SUBCHIP: ThemeColor = ThemeColor::new(0.424, 0.486, 1.00, 1.0); // Royal Indigo (#6C7CFF)
+pub const COMP_TRISTATE: ThemeColor = ThemeColor::new(0.655, 0.545, 0.980, 1.0); // Soft Violet (#A78BFA)
+pub const COMP_SEVENSEG: ThemeColor = ThemeColor::new(1.00, 0.231, 0.306, 1.0); // Ruby LED (#FF3B4E)
 
 // Spacing & Layout Constants
 pub const PADDING_SMALL: f32 = 4.0;

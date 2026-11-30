@@ -4,176 +4,340 @@ use crate::engine::ComponentType;
 
 use super::Editor;
 
+#[derive(Clone, Copy)]
+enum ToolGlyph {
+    Nand,
+    Clock,
+    Junction,
+    BusJoiner,
+    BusSplitter,
+    TriState,
+    Input,
+    Output,
+    SevenSeg,
+    Chip,
+}
+
+fn paint_tool_glyph(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    glyph: ToolGlyph,
+    accent: egui::Color32,
+) {
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    let stroke = egui::Stroke::new(1.4, accent);
+    match glyph {
+        ToolGlyph::Nand => {
+            let l = rect.left() + 2.0;
+            let r = rect.right() - 5.0;
+            let t = rect.top() + 3.0;
+            let b = rect.bottom() - 3.0;
+            painter.line_segment([egui::pos2(l, t), egui::pos2(l, b)], stroke);
+            painter.line_segment([egui::pos2(l, t), egui::pos2(cx, t)], stroke);
+            painter.line_segment([egui::pos2(l, b), egui::pos2(cx, b)], stroke);
+            painter.line_segment([egui::pos2(cx, t), egui::pos2(r, cy)], stroke);
+            painter.line_segment([egui::pos2(cx, b), egui::pos2(r, cy)], stroke);
+            painter.circle_stroke(egui::pos2(r + 2.5, cy), 2.0, stroke);
+        }
+        ToolGlyph::Clock => {
+            let l = rect.left() + 2.0;
+            let r = rect.right() - 2.0;
+            let t = rect.top() + 4.0;
+            let b = rect.bottom() - 4.0;
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(l, b),
+                    egui::pos2(l + 3.0, b),
+                    egui::pos2(l + 3.0, t),
+                    egui::pos2(cx + 1.0, t),
+                    egui::pos2(cx + 1.0, b),
+                    egui::pos2(r, b),
+                ],
+                stroke,
+            ));
+        }
+        ToolGlyph::Junction => {
+            painter.line_segment(
+                [
+                    egui::pos2(rect.left() + 2.0, cy),
+                    egui::pos2(rect.right() - 2.0, cy),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(cx, cy), egui::pos2(cx, rect.bottom() - 2.0)],
+                stroke,
+            );
+            painter.circle_filled(egui::pos2(cx, cy), 2.8, accent);
+        }
+        ToolGlyph::BusJoiner | ToolGlyph::BusSplitter => {
+            let x0 = rect.left() + 3.0;
+            let x1 = rect.right() - 3.0;
+            if matches!(glyph, ToolGlyph::BusJoiner) {
+                painter.line_segment(
+                    [
+                        egui::pos2(x0, rect.top() + 3.0),
+                        egui::pos2(x0, rect.bottom() - 3.0),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(x0, cy), egui::pos2(x1, cy)],
+                    egui::Stroke::new(2.2, accent),
+                );
+            } else {
+                painter.line_segment(
+                    [egui::pos2(x0, cy), egui::pos2(x1, cy)],
+                    egui::Stroke::new(2.2, accent),
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(x1, rect.top() + 3.0),
+                        egui::pos2(x1, rect.bottom() - 3.0),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        ToolGlyph::TriState => {
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    egui::pos2(rect.left() + 3.0, rect.top() + 3.0),
+                    egui::pos2(rect.right() - 3.0, cy),
+                    egui::pos2(rect.left() + 3.0, rect.bottom() - 3.0),
+                ],
+                stroke,
+            ));
+        }
+        ToolGlyph::Input => {
+            painter.rect_stroke(rect.shrink(3.0), 4.0, stroke, egui::StrokeKind::Middle);
+            painter.circle_filled(egui::pos2(cx, cy), 3.0, accent);
+        }
+        ToolGlyph::Output => {
+            painter.circle_stroke(egui::pos2(cx, cy), 5.5, stroke);
+            painter.circle_filled(egui::pos2(cx, cy), 2.5, accent);
+        }
+        ToolGlyph::SevenSeg => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(egui::pos2(cx, cy), egui::vec2(9.0, 13.0)),
+                1.5,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            painter.line_segment([egui::pos2(cx - 3.0, cy), egui::pos2(cx + 3.0, cy)], stroke);
+        }
+        ToolGlyph::Chip => {
+            painter.rect_stroke(rect.shrink(2.5), 2.5, stroke, egui::StrokeKind::Middle);
+            painter.circle_filled(egui::pos2(cx, rect.top() + 3.0), 1.6, accent);
+        }
+    }
+}
+
+fn draw_tool_card(
+    ui: &mut egui::Ui,
+    selected: bool,
+    label: &str,
+    glyph: ToolGlyph,
+    accent: egui::Color32,
+) -> egui::Response {
+    let desired = egui::vec2(ui.available_width().max(120.0), 28.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let bg = if selected {
+        accent.gamma_multiply(0.18)
+    } else if resp.hovered() {
+        theme::BG_SURFACE.egui()
+    } else {
+        theme::BG_PANEL.egui()
+    };
+    let border = if selected {
+        accent
+    } else if resp.hovered() {
+        theme::BORDER.egui()
+    } else {
+        theme::BORDER_SUBTLE.egui()
+    };
+    ui.painter().rect_filled(rect, 5.0, bg);
+    ui.painter().rect_stroke(
+        rect,
+        5.0,
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Middle,
+    );
+
+    let icon_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 6.0, rect.top() + 5.0),
+        egui::vec2(18.0, 18.0),
+    );
+    paint_tool_glyph(ui.painter(), icon_rect, glyph, accent);
+    ui.painter().text(
+        egui::pos2(rect.left() + 30.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        if selected {
+            theme::TEXT_PRIMARY.egui()
+        } else {
+            theme::TEXT_PRIMARY.egui_with_alpha(0.92)
+        },
+    );
+    resp
+}
+
 impl Editor {
     // Helper to draw the categorized vertical catalog (IDE Toolbox style)
     pub(crate) fn draw_catalog_ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading(format!("{} Toolbox", theme::ICON_FOLDER));
-        ui.add_space(5.0);
+        ui.heading(
+            egui::RichText::new("Parts Toolbox")
+                .size(16.0)
+                .color(theme::TEXT_PRIMARY.egui()),
+        );
+        ui.add_space(4.0);
 
         ui.horizontal(|ui| {
             ui.label(crate::editor::theme::ICON_SEARCH);
-            ui.text_edit_singleline(&mut self.ui.catalog_search_text);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.ui.catalog_search_text)
+                    .hint_text("Filter parts..."),
+            );
         });
-        ui.add_space(5.0);
+        ui.add_space(6.0);
         let search = self.ui.catalog_search_text.to_lowercase();
+
+        let place = |this: &mut Self, ct: ComponentType| {
+            this.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(ct));
+        };
 
         egui::CollapsingHeader::new("Primitives")
             .default_open(true)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
                     if (search.is_empty() || "nand gate".contains(&search))
-                        && ui
-                            .selectable_label(
-                                self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::Nand,
-                                    )),
-                                format!("{} NAND Gate", theme::ICON_SETTINGS),
-                            )
-                            .clicked()
+                        && draw_tool_card(
+                            ui,
+                            self.canvas.selected_tool
+                                == Some(super::types::ActiveTool::PlaceComponent(
+                                    ComponentType::Nand,
+                                )),
+                            "NAND Gate",
+                            ToolGlyph::Nand,
+                            theme::COMP_NAND.egui(),
+                        )
+                        .clicked()
                     {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
-                            ComponentType::Nand,
-                        ));
+                        place(self, ComponentType::Nand);
                     }
-
                     if (search.is_empty() || "clock".contains(&search))
-                        && ui
-                            .selectable_label(
-                                self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::Clock,
-                                    )),
-                                format!("{} Clock", theme::ICON_SETTINGS),
-                            )
-                            .clicked()
+                        && draw_tool_card(
+                            ui,
+                            self.canvas.selected_tool
+                                == Some(super::types::ActiveTool::PlaceComponent(
+                                    ComponentType::Clock,
+                                )),
+                            "Clock",
+                            ToolGlyph::Clock,
+                            theme::COMP_CLOCK.egui(),
+                        )
+                        .clicked()
                     {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
-                            ComponentType::Clock,
-                        ));
+                        place(self, ComponentType::Clock);
                     }
                 });
             });
 
-        ui.add_space(5.0);
+        ui.add_space(4.0);
 
         egui::CollapsingHeader::new("Bus & Routing")
             .default_open(true)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
-                    if (search.is_empty() || "bus junction".contains(&search))
-                        && ui
-                            .selectable_label(
-                                self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::Junction,
-                                    )),
-                                format!("{} Bus Junction", theme::ICON_SETTINGS),
-                            )
-                            .clicked()
-                    {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let bus_items = [
+                        (
+                            "Bus Junction",
                             ComponentType::Junction,
-                        ));
-                    }
-                    if (search.is_empty() || "bus joiner".contains(&search))
-                        && ui
-                            .selectable_label(
-                                self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::BusJoiner,
-                                    )),
-                                format!("{} Bus Joiner", theme::ICON_SETTINGS),
-                            )
-                            .clicked()
-                    {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
+                            ToolGlyph::Junction,
+                            theme::TEXT_SECONDARY.egui(),
+                        ),
+                        (
+                            "Bus Joiner",
                             ComponentType::BusJoiner,
-                        ));
-                    }
-                    if (search.is_empty() || "bus splitter".contains(&search))
-                        && ui
-                            .selectable_label(
-                                self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::BusSplitter,
-                                    )),
-                                format!("{} Bus Splitter", theme::ICON_SETTINGS),
-                            )
-                            .clicked()
-                    {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
+                            ToolGlyph::BusJoiner,
+                            theme::SIGNAL_HIGH.egui(),
+                        ),
+                        (
+                            "Bus Splitter",
                             ComponentType::BusSplitter,
-                        ));
-                    }
-                    if (search.is_empty() || "tri-state buffer".contains(&search))
-                        && ui
-                            .selectable_label(
+                            ToolGlyph::BusSplitter,
+                            theme::SIGNAL_HIGH.egui(),
+                        ),
+                        (
+                            "Tri-State Buffer",
+                            ComponentType::TriStateBuffer,
+                            ToolGlyph::TriState,
+                            theme::COMP_TRISTATE.egui(),
+                        ),
+                    ];
+                    for (name, ct, glyph, accent) in bus_items {
+                        if (search.is_empty() || name.to_lowercase().contains(&search))
+                            && draw_tool_card(
+                                ui,
                                 self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::TriStateBuffer,
-                                    )),
-                                format!("{} Tri-State Buffer", theme::ICON_SETTINGS),
+                                    == Some(super::types::ActiveTool::PlaceComponent(ct)),
+                                name,
+                                glyph,
+                                accent,
                             )
                             .clicked()
-                    {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
-                            ComponentType::TriStateBuffer,
-                        ));
+                        {
+                            place(self, ct);
+                        }
                     }
                 });
             });
 
-        ui.add_space(5.0);
+        ui.add_space(4.0);
 
         egui::CollapsingHeader::new("Input / Output")
             .default_open(true)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
-                    if (search.is_empty() || "switch input".contains(&search))
-                        && ui
-                            .selectable_label(
-                                self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::Input,
-                                    )),
-                                format!("{} Switch Input", theme::ICON_SETTINGS),
-                            )
-                            .clicked()
-                    {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let io_items = [
+                        (
+                            "Switch Input",
                             ComponentType::Input,
-                        ));
-                    }
-                    if (search.is_empty() || "light output".contains(&search))
-                        && ui
-                            .selectable_label(
-                                self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::Output,
-                                    )),
-                                format!("{} Light Output", theme::ICON_SETTINGS),
-                            )
-                            .clicked()
-                    {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
+                            ToolGlyph::Input,
+                            theme::ACCENT_ACTIVE.egui(),
+                        ),
+                        (
+                            "Light Output",
                             ComponentType::Output,
-                        ));
-                    }
-                    if (search.is_empty() || "7-segment".contains(&search))
-                        && ui
-                            .selectable_label(
+                            ToolGlyph::Output,
+                            theme::ACCENT_ACTIVE.egui(),
+                        ),
+                        (
+                            "7-Segment",
+                            ComponentType::SevenSegment,
+                            ToolGlyph::SevenSeg,
+                            theme::COMP_SEVENSEG.egui(),
+                        ),
+                    ];
+                    for (name, ct, glyph, accent) in io_items {
+                        if (search.is_empty() || name.to_lowercase().contains(&search))
+                            && draw_tool_card(
+                                ui,
                                 self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceComponent(
-                                        ComponentType::SevenSegment,
-                                    )),
-                                format!("{} 7-Segment", theme::ICON_SETTINGS),
+                                    == Some(super::types::ActiveTool::PlaceComponent(ct)),
+                                name,
+                                glyph,
+                                accent,
                             )
                             .clicked()
-                    {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceComponent(
-                            ComponentType::SevenSegment,
-                        ));
+                        {
+                            place(self, ct);
+                        }
                     }
                 });
             });
@@ -206,9 +370,12 @@ impl Editor {
                                         == Some(super::types::ActiveTool::PlaceComponent(
                                             ComponentType::SubChip(flat_idx),
                                         ));
-                                    let mut response = ui.selectable_label(
+                                    let mut response = draw_tool_card(
+                                        ui,
                                         is_sel,
-                                        format!("{} {}", theme::ICON_SETTINGS, bp.name),
+                                        &bp.name,
+                                        ToolGlyph::Chip,
+                                        theme::COMP_SUBCHIP.egui(),
                                     );
 
                                     response = response.interact(egui::Sense::drag());
@@ -308,9 +475,12 @@ impl Editor {
                                         == Some(super::types::ActiveTool::PlaceComponent(
                                             ComponentType::SubChip(flat_idx),
                                         ));
-                                    let mut response = ui.selectable_label(
+                                    let mut response = draw_tool_card(
+                                        ui,
                                         is_sel,
-                                        format!("  {} {}", theme::ICON_SETTINGS, bp.name),
+                                        &bp.name,
+                                        ToolGlyph::Chip,
+                                        theme::COMP_SUBCHIP.egui(),
                                     );
 
                                     response = response.interact(egui::Sense::drag());

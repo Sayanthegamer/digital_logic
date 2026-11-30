@@ -1,8 +1,11 @@
 use crate::editor::color_coding::ContextMenuTarget;
 use crate::editor::math::Vec2;
 use crate::editor::types::{ActiveTool, TextAnnotation, VisualComponent, VisualConnection};
+use crate::engine::compiler::SubchipTemplate;
+use crate::engine::worker::{SimSnapshot, SimulationWorker};
 use crate::engine::{ChipBlueprint, CompiledClock, Simulator};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
 pub struct FrameInput {
@@ -16,9 +19,12 @@ pub struct FrameInput {
     pub right_released: bool,
     pub shift_down: bool,
     pub ctrl_down: bool,
+    pub alt_down: bool,
     pub delete_pressed: bool,
     pub space_pressed: bool,
     pub c_pressed: bool,
+    pub f_pressed: bool,
+    pub k_pressed: bool,
     pub escape_pressed: bool,
     pub s_pressed: bool,
     pub l_pressed: bool,
@@ -66,10 +72,13 @@ impl FrameInput {
                 right_released: i.pointer.button_released(egui::PointerButton::Secondary),
                 shift_down: i.modifiers.shift,
                 ctrl_down: i.modifiers.ctrl || i.modifiers.command,
+                alt_down: i.modifiers.alt,
                 delete_pressed: i.key_pressed(egui::Key::Delete)
                     || i.key_pressed(egui::Key::Backspace),
                 space_pressed: i.key_pressed(egui::Key::Space),
                 c_pressed: i.key_pressed(egui::Key::C),
+                f_pressed: i.key_pressed(egui::Key::F),
+                k_pressed: i.key_pressed(egui::Key::K),
                 escape_pressed: i.key_pressed(egui::Key::Escape),
                 s_pressed: i.key_pressed(egui::Key::S),
                 l_pressed: i.key_pressed(egui::Key::L),
@@ -90,7 +99,7 @@ impl FrameInput {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CanvasSnapshot {
     pub components: Vec<VisualComponent>,
     pub connections: Vec<VisualConnection>,
@@ -102,9 +111,66 @@ pub struct CanvasSnapshot {
     pub wire_offsets: HashMap<VisualConnection, f32>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum UndoCommand {
+    MoveComponents(Vec<(usize, Vec2, Vec2)>),
+    AddComponent {
+        comp: VisualComponent,
+    },
+    RemoveComponents {
+        comps: Vec<VisualComponent>,
+        connections: Vec<VisualConnection>,
+    },
+    AddConnection {
+        conn: VisualConnection,
+        replaced: Vec<VisualConnection>,
+    },
+    RemoveConnections(Vec<VisualConnection>),
+    Batch(Vec<UndoCommand>),
+    FullSnapshot(Box<CanvasSnapshot>),
+}
+
+impl UndoCommand {
+    pub fn remap_subchips(&mut self, map: &[Option<usize>]) {
+        match self {
+            UndoCommand::AddComponent { comp } => {
+                if let crate::engine::ComponentType::SubChip(idx) = &mut comp.comp_type
+                    && let Some(Some(new_idx)) = map.get(*idx)
+                {
+                    *idx = *new_idx;
+                }
+            }
+            UndoCommand::RemoveComponents { comps, .. } => {
+                for comp in comps {
+                    if let crate::engine::ComponentType::SubChip(idx) = &mut comp.comp_type
+                        && let Some(Some(new_idx)) = map.get(*idx)
+                    {
+                        *idx = *new_idx;
+                    }
+                }
+            }
+            UndoCommand::Batch(cmds) => {
+                for c in cmds {
+                    c.remap_subchips(map);
+                }
+            }
+            UndoCommand::FullSnapshot(snap) => {
+                crate::editor::remap_visual_components_and_connections(
+                    &mut snap.components,
+                    &mut snap.connections,
+                    map,
+                );
+            }
+            UndoCommand::MoveComponents(_)
+            | UndoCommand::AddConnection { .. }
+            | UndoCommand::RemoveConnections(_) => {}
+        }
+    }
+}
+
 pub struct HistoryManager {
-    pub undo_stack: VecDeque<CanvasSnapshot>,
-    pub redo_stack: VecDeque<CanvasSnapshot>,
+    pub undo_stack: VecDeque<UndoCommand>,
+    pub redo_stack: VecDeque<UndoCommand>,
     pub max_steps: usize,
 }
 
@@ -113,7 +179,49 @@ impl Default for HistoryManager {
         Self {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
-            max_steps: 30,
+            max_steps: 100,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PinnedProbe {
+    pub label: String,
+    pub gate_idx: usize,
+    pub src_comp_id: usize,
+    pub src_port: usize,
+}
+
+#[derive(Clone, Debug)]
+pub enum OwnedGateSpan {
+    Range(usize, usize),
+    List(Vec<usize>),
+}
+
+impl OwnedGateSpan {
+    pub fn len(&self) -> usize {
+        match self {
+            OwnedGateSpan::Range(s, e) => e.saturating_sub(*s),
+            OwnedGateSpan::List(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn for_each(&self, mut f: impl FnMut(usize)) {
+        match self {
+            OwnedGateSpan::Range(s, e) => {
+                for g in *s..*e {
+                    f(g);
+                }
+            }
+            OwnedGateSpan::List(v) => {
+                for &g in v {
+                    f(g);
+                }
+            }
         }
     }
 }
@@ -126,19 +234,32 @@ pub struct EngineState {
     pub component_ports: HashMap<usize, (Vec<Vec<(usize, u8)>>, Vec<crate::engine::OutputSource>)>,
     pub compiled_components:
         HashMap<usize, (crate::engine::ComponentType, Option<usize>, Option<usize>)>,
-    pub top_level_sleep_info: Vec<(usize, usize, Vec<usize>, Vec<usize>)>,
+    pub subchip_owned_gates: HashMap<usize, OwnedGateSpan>,
+    pub top_level_sleep_info: Vec<(usize, usize, bool, Vec<usize>, Vec<usize>)>,
     pub base_sleep_domains_count: usize,
     pub dynamic_resolvers: Vec<usize>,
     pub compiled_library_hash: u64,
     pub last_compile_was_incremental: bool,
     pub expanded_connections: Vec<VisualConnection>,
     pub instance_tree: crate::engine::types::InstanceTree,
+    pub template_cache: HashMap<usize, SubchipTemplate>,
+    pub raw_template_cache: HashMap<usize, SubchipTemplate>,
     pub active_clocks: Vec<CompiledClock>,
     pub is_playing: bool,
     pub ticks_per_frame: usize,
     pub sim_tick_counter: usize,
     pub time_accumulator: f64,
     pub propagation_error: Option<String>,
+    pub worker: Option<SimulationWorker>,
+    pub latest_snapshot: Option<Arc<SimSnapshot>>,
+    pub pinned_probes: Vec<PinnedProbe>,
+    pub local_probe_history: VecDeque<(u64, Vec<u8>)>,
+}
+
+impl EngineState {
+    pub fn pinned_probe_gates(&self) -> Vec<usize> {
+        self.pinned_probes.iter().map(|p| p.gate_idx).collect()
+    }
 }
 
 impl Default for EngineState {
@@ -150,6 +271,7 @@ impl Default for EngineState {
             port_to_sim_gate_map: HashMap::new(),
             component_ports: HashMap::new(),
             compiled_components: HashMap::new(),
+            subchip_owned_gates: HashMap::new(),
             top_level_sleep_info: Vec::new(),
             base_sleep_domains_count: 0,
             dynamic_resolvers: Vec::new(),
@@ -157,12 +279,18 @@ impl Default for EngineState {
             last_compile_was_incremental: false,
             expanded_connections: Vec::new(),
             instance_tree: crate::engine::types::InstanceTree::default(),
+            template_cache: HashMap::new(),
+            raw_template_cache: HashMap::new(),
             active_clocks: Vec::new(),
             is_playing: true,
             ticks_per_frame: 1,
             sim_tick_counter: 0,
             time_accumulator: 0.0,
             propagation_error: None,
+            worker: None,
+            latest_snapshot: None,
+            pinned_probes: Vec::new(),
+            local_probe_history: VecDeque::new(),
         }
     }
 }
@@ -202,6 +330,7 @@ pub struct UiState {
     pub catalog_search_text: String,
     pub egui_wants_pointer: bool,
     pub egui_wants_keyboard: bool,
+    pub style_initialized: bool,
 
     // Frame timing and viewport metrics (populated by eframe)
     pub screen_size: (f32, f32),
@@ -238,6 +367,16 @@ pub struct UiState {
     pub show_context_menu: Option<ContextMenuTarget>,
     pub context_menu_pos: (f32, f32),
     pub context_menu_color: [f32; 4],
+
+    // Collapsible studio rails & mobile safe-area insets
+    pub show_left_rail: bool,
+    pub show_right_rail: bool,
+    pub show_command_palette: bool,
+    pub command_palette_query: String,
+    pub show_logic_analyzer: bool,
+    pub show_minimap: bool,
+    pub safe_area_insets: (f32, f32), // (top_dp, bottom_dp)
+    pub force_mobile_for_test: Option<bool>,
 }
 
 impl Default for UiState {
@@ -262,6 +401,7 @@ impl Default for UiState {
             catalog_search_text: String::new(),
             egui_wants_pointer: false,
             egui_wants_keyboard: false,
+            style_initialized: false,
 
             screen_size: (1280.0, 720.0),
             elapsed_time: 0.0,
@@ -288,11 +428,19 @@ impl Default for UiState {
             show_context_menu: None,
             context_menu_pos: (0.0, 0.0),
             context_menu_color: [0.4, 0.45, 0.85, 1.0],
+            show_left_rail: true,
+            show_right_rail: true,
+            show_command_palette: false,
+            command_palette_query: String::new(),
+            show_logic_analyzer: false,
+            show_minimap: true,
+            safe_area_insets: (0.0, 0.0),
+            force_mobile_for_test: None,
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditingTarget {
     MainCanvas,
     LibraryChip(usize),
@@ -347,6 +495,32 @@ pub struct CanvasState {
     pub alignment_guides: Vec<(Vec2, Vec2)>,
     pub render_scratch: std::cell::RefCell<WireRenderScratch>,
     pub current_wire_detour_screen: std::cell::Cell<Option<f32>>,
+    pub topology_epoch: u64,
+    pub last_wire_recompute_was_incremental: bool,
+    pub render_cache: std::cell::RefCell<CachedRenderGeometry>,
+    pub target_pan: Option<Vec2>,
+    pub target_zoom: Option<f32>,
+    pub xray_peek: bool,
+    pub open_tabs: Vec<EditingTarget>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorldGap {
+    pub point_world: Vec2,
+    pub lower_conn: VisualConnection,
+}
+
+#[derive(Default)]
+pub struct CachedRenderGeometry {
+    pub topology_epoch: u64,
+    pub covered_world_rect: crate::editor::math::Rect,
+    pub zoom_bridge_enabled: bool,
+    pub visible_comp_ids: Vec<usize>,
+    pub sorted_visible_wires: Vec<VisualConnection>,
+    pub intersections: Vec<crate::editor::wire_junctions::WireIntersection>,
+    pub upper_gaps: HashMap<VisualConnection, Vec<WorldGap>>,
+    pub label_galleys: HashMap<usize, (String, u32, Arc<egui::Galley>)>,
+    pub rebuilds: u64,
 }
 
 #[derive(Default)]
@@ -407,6 +581,13 @@ impl Default for CanvasState {
             stashed_main_canvas: None,
             right_drag_dist: 0.0,
             alignment_guides: Vec::new(),
+            topology_epoch: 1,
+            last_wire_recompute_was_incremental: false,
+            render_cache: std::cell::RefCell::new(CachedRenderGeometry::default()),
+            target_pan: None,
+            target_zoom: None,
+            xray_peek: false,
+            open_tabs: vec![EditingTarget::MainCanvas],
         }
     }
 }
@@ -448,5 +629,15 @@ impl CanvasState {
         self.drag_start_positions.clear();
         self.drag_start_sizes.clear();
         self.drag_snapshot_pushed = false;
+    }
+
+    #[inline]
+    pub fn bump_topology_epoch(&mut self) {
+        self.topology_epoch = self.topology_epoch.wrapping_add(1);
+    }
+
+    #[inline]
+    pub fn render_cache_rebuilds(&self) -> u64 {
+        self.render_cache.borrow().rebuilds
     }
 }

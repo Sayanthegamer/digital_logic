@@ -9,7 +9,9 @@ use editor::Editor;
 impl eframe::App for Editor {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.step_frame(ctx);
-        ctx.request_repaint();
+        if self.should_request_repaint() {
+            ctx.request_repaint();
+        }
     }
 }
 
@@ -27,7 +29,9 @@ pub fn main() -> eframe::Result<()> {
         native_options,
         Box::new(|cc| {
             editor::gui::setup_egui_context(&cc.egui_ctx);
-            Ok(Box::new(Editor::new()))
+            let mut editor = Editor::new();
+            editor.enable_worker_thread(&cc.egui_ctx);
+            Ok(Box::new(editor))
         }),
     )
 }

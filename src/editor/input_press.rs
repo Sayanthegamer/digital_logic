@@ -17,15 +17,28 @@ impl Editor {
         }
 
         if !clicked_something {
-            let mut found_comp = None;
-            for comp in self.circuit.components.iter().rev() {
-                if mouse_pos_world.x >= comp.pos.x
+            if self.canvas.spatial_grid.item_cells.len() != self.circuit.components.len()
+                || self.canvas.wire_spatial_grid.item_cells.len() != self.circuit.connections.len()
+            {
+                self.rebuild_comp_map();
+                self.rebuild_spatial_grid();
+            }
+
+            let probe_rect = Rect::new(mouse_pos_world.x - 4.0, mouse_pos_world.y - 4.0, 8.0, 8.0);
+            let cand_ids = self.canvas.spatial_grid.query_rect(probe_rect);
+            let mut found_comp: Option<VisualComponent> = None;
+            let mut best_z = usize::MIN;
+            for cid in cand_ids {
+                if let Some(&idx) = self.circuit.comp_map.get(&cid)
+                    && let Some(comp) = self.circuit.components.get(idx)
+                    && mouse_pos_world.x >= comp.pos.x
                     && mouse_pos_world.x <= comp.pos.x + comp.width
                     && mouse_pos_world.y >= comp.pos.y
                     && mouse_pos_world.y <= comp.pos.y + comp.height
+                    && (found_comp.is_none() || idx >= best_z)
                 {
+                    best_z = idx;
                     found_comp = Some(comp.clone());
-                    break;
                 }
             }
 
@@ -96,14 +109,19 @@ impl Editor {
 
                     if self.canvas.selected_tool.is_none() {
                         let mut clicked_wire = None;
-                        let comp_by_id: std::collections::HashMap<usize, &VisualComponent> =
-                            self.circuit.components.iter().map(|c| (c.id, c)).collect();
-                        for conn in &self.circuit.connections {
-                            let (src_comp_opt, tgt_comp_opt) = (
-                                comp_by_id.get(&conn.src_comp_id),
-                                comp_by_id.get(&conn.tgt_comp_id),
-                            );
-                            if let (Some(&src), Some(&tgt)) = (src_comp_opt, tgt_comp_opt) {
+                        let wire_tol = 10.0 / self.canvas.zoom.max(0.1);
+                        let wire_query = Rect::new(
+                            mouse_pos_world.x - wire_tol - 24.0,
+                            mouse_pos_world.y - wire_tol - 24.0,
+                            (wire_tol + 24.0) * 2.0,
+                            (wire_tol + 24.0) * 2.0,
+                        );
+                        let wire_candidates = self.canvas.wire_spatial_grid.query_rect(wire_query);
+                        for conn in &wire_candidates {
+                            if let (Some(src), Some(tgt)) = (
+                                self.get_component(conn.src_comp_id),
+                                self.get_component(conn.tgt_comp_id),
+                            ) {
                                 let (src_pos, tgt_pos) = self.get_connection_ports(conn, src, tgt);
 
                                 let offset = self.get_connection_routing_offset(conn);
@@ -149,7 +167,6 @@ impl Editor {
         if !clicked_something && let Some(tool) = self.canvas.selected_tool {
             match tool {
                 ActiveTool::PlaceComponent(comp_type) => {
-                    self.push_history_snapshot();
                     let (inputs, outputs) = self.get_component_ports_count(comp_type);
                     let max_ports = inputs.max(outputs);
                     let mut height = 40.0 + (max_ports as f32 * 16.0);
@@ -181,7 +198,7 @@ impl Editor {
                         _ => None,
                     };
 
-                    self.circuit.components.push(VisualComponent {
+                    let new_comp = VisualComponent {
                         id: new_id,
                         comp_type,
                         pos: snapped_pos,
@@ -191,6 +208,10 @@ impl Editor {
                         clock_period,
                         bus_width,
                         color: None,
+                    };
+                    self.circuit.components.push(new_comp.clone());
+                    self.push_undo_command(crate::editor::state::UndoCommand::AddComponent {
+                        comp: new_comp,
                     });
                     self.canvas.selected_comp_id = Some(new_id);
                     self.canvas.selected_comp_ids.clear();

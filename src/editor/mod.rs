@@ -66,7 +66,7 @@ impl Default for Editor {
     }
 }
 
-fn remap_visual_components_and_connections(
+pub(crate) fn remap_visual_components_and_connections(
     components: &mut Vec<types::VisualComponent>,
     connections: &mut Vec<types::VisualConnection>,
     map: &[Option<usize>],
@@ -101,6 +101,45 @@ fn remap_blueprint_subchips(bp: &mut ChipBlueprint, map: &[Option<usize>]) {
             && let Some(Some(new_idx)) = map.get(*idx)
         {
             *idx = *new_idx;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CommandPaletteItem {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub shortcut: Option<&'static str>,
+}
+
+fn remap_port_swap(port: usize, a: usize, b: usize) -> usize {
+    if port == a {
+        b
+    } else if port == b {
+        a
+    } else {
+        port
+    }
+}
+
+fn sync_blueprint_into_global(
+    global_lib: &mut global_library::GlobalLibrary,
+    flat_idx: usize,
+    bp: &ChipBlueprint,
+) {
+    if let Some(loc) = global_lib.flat_index_to_location(flat_idx) {
+        match loc {
+            global_library::ChipLocation::Ungrouped(idx) => {
+                if idx < global_lib.ungrouped.len() {
+                    global_lib.ungrouped[idx] = bp.clone();
+                }
+            }
+            global_library::ChipLocation::InFolder(fi, ci) => {
+                if fi < global_lib.folders.len() && ci < global_lib.folders[fi].chips.len() {
+                    global_lib.folders[fi].chips[ci] = bp.clone();
+                }
+            }
         }
     }
 }
@@ -149,6 +188,514 @@ impl Editor {
         (width, font_size)
     }
 
+    pub fn enable_worker_thread(&mut self, ctx: &egui::Context) {
+        if self.engine.worker.is_none() {
+            let worker = crate::engine::worker::SimulationWorker::spawn(Some(ctx.clone()));
+            worker.send(crate::engine::worker::SimCommand::ReplaceSimulator {
+                simulator: Box::new(self.engine.simulator.clone()),
+                clocks: self.engine.active_clocks.clone(),
+                probes: self.engine.pinned_probe_gates(),
+            });
+            worker.send(crate::engine::worker::SimCommand::SetPlaying(
+                self.engine.is_playing,
+            ));
+            worker.send(crate::engine::worker::SimCommand::SetTicksPerFrame(
+                self.engine.ticks_per_frame,
+            ));
+            self.engine.worker = Some(worker);
+        }
+    }
+
+    pub fn enter_inspection_for(&mut self, comp_id: usize) {
+        let was_empty = self.canvas.inspection_path.is_empty();
+        self.canvas
+            .inspection_camera_stack
+            .push((self.canvas.pan, self.canvas.zoom));
+        self.canvas.inspection_path.push(comp_id);
+        self.canvas.selected_comp_id = None;
+        if was_empty {
+            // Recompile top-level inspected SubChip as raw uncollapsed NANDs for live internal probing
+            self.engine.compiled_components.remove(&comp_id);
+            self.compile();
+        }
+        self.center_camera_on_inspection_view();
+    }
+
+    pub fn exit_inspection_step(&mut self) {
+        let popped = self.canvas.inspection_path.pop();
+        if let Some((stashed_pan, stashed_zoom)) = self.canvas.inspection_camera_stack.pop() {
+            self.canvas.pan = stashed_pan;
+            self.canvas.zoom = stashed_zoom;
+        }
+        self.canvas.selected_comp_id = None;
+        if self.canvas.inspection_path.is_empty()
+            && let Some(top_id) = popped
+        {
+            self.engine.compiled_components.remove(&top_id);
+            self.compile();
+        }
+    }
+
+    pub fn jump_to_inspection_depth(&mut self, target_depth: usize) {
+        while self.canvas.inspection_path.len() > target_depth {
+            self.exit_inspection_step();
+        }
+    }
+
+    pub fn open_blueprint_tab(&mut self, bp_idx: usize) {
+        if bp_idx >= self.engine.library.len() {
+            return;
+        }
+        let target = state::EditingTarget::LibraryChip(bp_idx);
+        if !self.canvas.open_tabs.contains(&target) {
+            self.canvas.open_tabs.push(target);
+        }
+        self.switch_to_tab(target);
+    }
+
+    pub fn switch_to_tab(&mut self, target: state::EditingTarget) {
+        if target == self.canvas.editing_target {
+            return;
+        }
+        if matches!(
+            self.canvas.editing_target,
+            state::EditingTarget::LibraryChip(_)
+        ) {
+            self.save_and_repack_blueprint();
+        }
+        if let state::EditingTarget::LibraryChip(bp_idx) = target {
+            if !self.canvas.open_tabs.contains(&target) {
+                self.canvas.open_tabs.push(target);
+            }
+            self.unpack_blueprint_to_canvas(bp_idx);
+        }
+    }
+
+    pub fn close_blueprint_tab(&mut self, bp_idx: usize) {
+        let target = state::EditingTarget::LibraryChip(bp_idx);
+        if self.canvas.editing_target == target {
+            self.switch_to_tab(state::EditingTarget::MainCanvas);
+        }
+        self.canvas.open_tabs.retain(|&t| t != target);
+    }
+
+    /// Reorders two input or output ports on a custom chip blueprint and updates all references cleanly.
+    pub fn swap_blueprint_ports(
+        &mut self,
+        bp_idx: usize,
+        is_input: bool,
+        a: usize,
+        b: usize,
+    ) -> bool {
+        if a == b || bp_idx >= self.engine.library.len() {
+            return false;
+        }
+        {
+            let bp = &mut self.engine.library[bp_idx];
+            let count = if is_input { bp.inputs } else { bp.outputs };
+            if a >= count || b >= count {
+                return false;
+            }
+            if is_input {
+                if bp.input_names.len() < count {
+                    bp.input_names.resize(count, "IN".to_string());
+                }
+                bp.input_names.swap(a, b);
+                for conn in &mut bp.connections {
+                    if let crate::engine::SourcePort::ChipInput(idx) = &mut conn.source {
+                        *idx = remap_port_swap(*idx, a, b);
+                    }
+                }
+            } else {
+                if bp.output_names.len() < count {
+                    bp.output_names.resize(count, "OUT".to_string());
+                }
+                bp.output_names.swap(a, b);
+                for conn in &mut bp.connections {
+                    if let crate::engine::TargetPort::ChipOutput(idx) = &mut conn.target {
+                        *idx = remap_port_swap(*idx, a, b);
+                    }
+                }
+            }
+        }
+        let updated_bp = self.engine.library[bp_idx].clone();
+        sync_blueprint_into_global(&mut self.global_library, bp_idx, &updated_bp);
+
+        // Remap parent library blueprints containing SubChip(bp_idx)
+        for lib_bp in &mut self.engine.library {
+            let comps = &lib_bp.components;
+            for conn in &mut lib_bp.connections {
+                if is_input {
+                    if let crate::engine::TargetPort::ComponentInput {
+                        component_idx,
+                        port_idx,
+                    } = &mut conn.target
+                        && comps
+                            .get(*component_idx)
+                            .is_some_and(|c| c.component_type == ComponentType::SubChip(bp_idx))
+                    {
+                        *port_idx = remap_port_swap(*port_idx, a, b);
+                    }
+                } else if let crate::engine::SourcePort::ComponentOutput {
+                    component_idx,
+                    port_idx,
+                } = &mut conn.source
+                    && comps
+                        .get(*component_idx)
+                        .is_some_and(|c| c.component_type == ComponentType::SubChip(bp_idx))
+                {
+                    *port_idx = remap_port_swap(*port_idx, a, b);
+                }
+            }
+        }
+
+        // Remap active canvas connections referencing SubChip(bp_idx)
+        self.rebuild_comp_map();
+        for conn in &mut self.circuit.connections {
+            if is_input {
+                if self
+                    .circuit
+                    .comp_map
+                    .get(&conn.tgt_comp_id)
+                    .and_then(|&idx| self.circuit.components.get(idx))
+                    .is_some_and(|c| c.comp_type == ComponentType::SubChip(bp_idx))
+                {
+                    conn.tgt_port = remap_port_swap(conn.tgt_port, a, b);
+                }
+            } else if self
+                .circuit
+                .comp_map
+                .get(&conn.src_comp_id)
+                .and_then(|&idx| self.circuit.components.get(idx))
+                .is_some_and(|c| c.comp_type == ComponentType::SubChip(bp_idx))
+            {
+                conn.src_port = remap_port_swap(conn.src_port, a, b);
+            }
+        }
+
+        self.engine.template_cache.clear();
+        self.engine.raw_template_cache.clear();
+        self.engine.compiled_components.clear();
+        self.compile();
+        true
+    }
+
+    pub fn command_palette_entries(&self, query: &str) -> Vec<CommandPaletteItem> {
+        let q = query.trim().to_lowercase();
+        let mut items = vec![
+            CommandPaletteItem {
+                id: "action:toggle_play".into(),
+                title: if self.engine.is_playing {
+                    "Pause Simulation".into()
+                } else {
+                    "Play Simulation".into()
+                },
+                category: "Simulation".into(),
+                shortcut: Some("Space"),
+            },
+            CommandPaletteItem {
+                id: "action:step".into(),
+                title: "Step Simulation Tick".into(),
+                category: "Simulation".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "action:fit_screen".into(),
+                title: "Fit Circuit to Screen".into(),
+                category: "View".into(),
+                shortcut: Some("F"),
+            },
+            CommandPaletteItem {
+                id: "action:auto_arrange".into(),
+                title: "Auto Arrange Circuit".into(),
+                category: "Layout".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "action:toggle_analyzer".into(),
+                title: "Toggle Logic Analyzer Drawer".into(),
+                category: "View".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "action:toggle_left_rail".into(),
+                title: "Toggle Parts Toolbox".into(),
+                category: "View".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "action:toggle_right_rail".into(),
+                title: "Toggle Properties Inspector".into(),
+                category: "View".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "tool:nand".into(),
+                title: "Place NAND Gate".into(),
+                category: "Primitive".into(),
+                shortcut: Some("3 / N"),
+            },
+            CommandPaletteItem {
+                id: "tool:input".into(),
+                title: "Place Switch Input".into(),
+                category: "I/O".into(),
+                shortcut: Some("1 / I"),
+            },
+            CommandPaletteItem {
+                id: "tool:output".into(),
+                title: "Place Light Output".into(),
+                category: "I/O".into(),
+                shortcut: Some("2 / O"),
+            },
+            CommandPaletteItem {
+                id: "tool:clock".into(),
+                title: "Place Clock".into(),
+                category: "Primitive".into(),
+                shortcut: Some("4"),
+            },
+            CommandPaletteItem {
+                id: "tool:tristate".into(),
+                title: "Place Tri-State Buffer".into(),
+                category: "Routing".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "tool:7seg".into(),
+                title: "Place 7-Segment Display".into(),
+                category: "I/O".into(),
+                shortcut: None,
+            },
+        ];
+        for (idx, bp) in self.engine.library.iter().enumerate() {
+            items.push(CommandPaletteItem {
+                id: format!("chip:{idx}"),
+                title: format!("Place SubChip: {}", bp.name),
+                category: "Custom Chip".into(),
+                shortcut: None,
+            });
+        }
+        if q.is_empty() {
+            return items;
+        }
+        items
+            .into_iter()
+            .filter(|item| {
+                item.title.to_lowercase().contains(&q) || item.category.to_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    pub fn execute_command_palette_item(&mut self, id: &str) {
+        match id {
+            "action:toggle_play" => self.engine.is_playing = !self.engine.is_playing,
+            "action:step" => {
+                if let Some(ref worker) = self.engine.worker {
+                    worker.send(crate::engine::worker::SimCommand::StepOnce);
+                } else {
+                    let _ = self.engine.simulator.propagate_events(100);
+                }
+            }
+            "action:fit_screen" => {
+                if !self.circuit.components.is_empty() {
+                    let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
+                    let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
+                    for c in &self.circuit.components {
+                        min_x = min_x.min(c.pos.x);
+                        min_y = min_y.min(c.pos.y);
+                        max_x = max_x.max(c.pos.x + c.width);
+                        max_y = max_y.max(c.pos.y + c.height);
+                    }
+                    self.focus_bounds_smooth(Vec2::new(min_x, min_y), Vec2::new(max_x, max_y));
+                }
+            }
+            "action:auto_arrange" => self.auto_arrange_components(),
+            "action:toggle_analyzer" => self.ui.show_logic_analyzer = !self.ui.show_logic_analyzer,
+            "action:toggle_left_rail" => self.ui.show_left_rail = !self.ui.show_left_rail,
+            "action:toggle_right_rail" => self.ui.show_right_rail = !self.ui.show_right_rail,
+            "tool:nand" => {
+                self.canvas.selected_tool =
+                    Some(types::ActiveTool::PlaceComponent(ComponentType::Nand))
+            }
+            "tool:input" => {
+                self.canvas.selected_tool =
+                    Some(types::ActiveTool::PlaceComponent(ComponentType::Input))
+            }
+            "tool:output" => {
+                self.canvas.selected_tool =
+                    Some(types::ActiveTool::PlaceComponent(ComponentType::Output))
+            }
+            "tool:clock" => {
+                self.canvas.selected_tool =
+                    Some(types::ActiveTool::PlaceComponent(ComponentType::Clock))
+            }
+            "tool:tristate" => {
+                self.canvas.selected_tool = Some(types::ActiveTool::PlaceComponent(
+                    ComponentType::TriStateBuffer,
+                ))
+            }
+            "tool:7seg" => {
+                self.canvas.selected_tool = Some(types::ActiveTool::PlaceComponent(
+                    ComponentType::SevenSegment,
+                ))
+            }
+            _ => {
+                if let Some(rest) = id.strip_prefix("chip:")
+                    && let Ok(bp_idx) = rest.parse::<usize>()
+                    && bp_idx < self.engine.library.len()
+                {
+                    self.canvas.selected_tool = Some(types::ActiveTool::PlaceComponent(
+                        ComponentType::SubChip(bp_idx),
+                    ));
+                }
+            }
+        }
+        self.ui.show_command_palette = false;
+    }
+
+    /// Shift-bundle wiring: wires consecutive sequential ports starting from the endpoints
+    /// until either source outputs or target inputs are exhausted, in a single UndoCommand::Batch.
+    pub fn connect_wire_bundle(
+        &mut self,
+        src_id: usize,
+        src_port: usize,
+        src_is_input: bool,
+        tgt_id: usize,
+        tgt_port: usize,
+        tgt_is_input: bool,
+    ) -> usize {
+        if src_id == tgt_id || src_is_input == tgt_is_input {
+            return 0;
+        }
+        let (out_id, out_start, in_id, in_start) = if src_is_input {
+            (tgt_id, tgt_port, src_id, src_port)
+        } else {
+            (src_id, src_port, tgt_id, tgt_port)
+        };
+        let (Some(out_comp), Some(in_comp)) =
+            (self.get_component(out_id), self.get_component(in_id))
+        else {
+            return 0;
+        };
+        let (_, out_total) = self
+            .get_component_ports_count_with_width(out_comp.comp_type, Some(out_comp.bus_width()));
+        let (in_total, _) =
+            self.get_component_ports_count_with_width(in_comp.comp_type, Some(in_comp.bus_width()));
+        let count = out_total
+            .saturating_sub(out_start)
+            .min(in_total.saturating_sub(in_start));
+        if count == 0 {
+            return 0;
+        }
+        let is_junction = in_comp.comp_type == ComponentType::Junction;
+        let mut cmds = Vec::with_capacity(count);
+        for offset in 0..count {
+            let sp = out_start + offset;
+            let tp = in_start + offset;
+            let mut replaced = Vec::new();
+            if !is_junction {
+                self.circuit.connections.retain(|c| {
+                    let drop_conn = c.tgt_comp_id == in_id && c.tgt_port == tp;
+                    if drop_conn {
+                        replaced.push(*c);
+                    }
+                    !drop_conn
+                });
+            }
+            self.circuit.connections.retain(|c| {
+                !(c.src_comp_id == out_id
+                    && c.src_port == sp
+                    && c.tgt_comp_id == in_id
+                    && c.tgt_port == tp)
+            });
+            let new_conn = types::VisualConnection {
+                src_comp_id: out_id,
+                src_port: sp,
+                tgt_comp_id: in_id,
+                tgt_port: tp,
+            };
+            self.circuit.connections.push(new_conn);
+            cmds.push(state::UndoCommand::AddConnection {
+                conn: new_conn,
+                replaced,
+            });
+        }
+        self.push_undo_command(state::UndoCommand::Batch(cmds));
+        self.compile();
+        count
+    }
+
+    pub fn pin_signal_probe(&mut self, comp_id: usize, port_idx: usize, label: impl Into<String>) {
+        if self
+            .engine
+            .pinned_probes
+            .iter()
+            .any(|p| p.src_comp_id == comp_id && p.src_port == port_idx)
+        {
+            self.ui.show_logic_analyzer = true;
+            return;
+        }
+        let gate_idx = self
+            .engine
+            .port_to_sim_gate_map
+            .get(&(comp_id, port_idx))
+            .copied()
+            .or_else(|| self.engine.visual_to_sim_map.get(&comp_id).copied())
+            .unwrap_or(0);
+        self.engine.pinned_probes.push(state::PinnedProbe {
+            label: label.into(),
+            gate_idx,
+            src_comp_id: comp_id,
+            src_port: port_idx,
+        });
+        self.ui.show_logic_analyzer = true;
+        if let Some(ref worker) = self.engine.worker {
+            worker.send(crate::engine::worker::SimCommand::SetProbes(
+                self.engine.pinned_probe_gates(),
+            ));
+        }
+    }
+
+    pub fn unpin_signal_probe(&mut self, idx: usize) {
+        if idx < self.engine.pinned_probes.len() {
+            self.engine.pinned_probes.remove(idx);
+            self.engine.local_probe_history.clear();
+            if let Some(ref worker) = self.engine.worker {
+                worker.send(crate::engine::worker::SimCommand::SetProbes(
+                    self.engine.pinned_probe_gates(),
+                ));
+            }
+        }
+    }
+
+    pub fn recorded_probe_samples(&self) -> Vec<(u64, Vec<u8>)> {
+        if let Some(ref snap) = self.engine.latest_snapshot
+            && !snap.probe_history.is_empty()
+        {
+            return snap.probe_history.clone();
+        }
+        self.engine.local_probe_history.iter().cloned().collect()
+    }
+
+    /// Returns true when the application needs another continuous repaint frame
+    /// (e.g., active simulation playback, continuous timers, or active canvas animations/drags).
+    pub fn should_request_repaint(&self) -> bool {
+        let is_editor = self.ui.mode == state::AppMode::Editor;
+        let sim_active = is_editor && self.engine.is_playing;
+        let animating_canvas = is_editor
+            && (self.canvas.hovered_port.is_some()
+                || self.canvas.active_wire_drag.is_some()
+                || self.canvas.dragging_comp_id.is_some()
+                || self.canvas.selection_box_start.is_some()
+                || self.canvas.dragging_wire.is_some()
+                || self.canvas.dragging_annotation_idx.is_some()
+                || self.canvas.target_pan.is_some()
+                || self.canvas.target_zoom.is_some());
+        sim_active
+            || animating_canvas
+            || self.ui.resolution_revert_timer.is_some()
+            || self.ui.debug_continuous_log
+    }
+
     /// Executes one full frame of the eframe application (UI panels, input, simulation ticks, and 2D canvas rendering).
     pub fn step_frame(&mut self, ctx: &egui::Context) {
         let screen_rect = ctx.screen_rect();
@@ -158,16 +705,27 @@ impl Editor {
         self.ui.frame_dt = dt;
         self.ui.fps = (1.0 / dt).round() as i32;
 
-        // 1. Draw full-screen 2D logic canvas in the background layer
-        let bg_painter = ctx.layer_painter(egui::LayerId::background());
-        self.draw_on_painter(&bg_painter);
+        self.animate_camera_step(dt);
 
-        // 2. Process and render egui panels & overlays
+        // 1. Process and render egui panels & overlays (establishes `canvas_viewport` & `egui_wants_pointer`)
         self.draw_gui(ctx);
 
-        // 3. Snapshot frame input from egui and update editor/simulation state
+        // 2. Snapshot frame input from egui and update editor/simulation state before rendering the canvas (0-frame lag)
         self.canvas.frame_input = state::FrameInput::from_egui(ctx, self.canvas.last_mouse_pos);
         self.update();
+
+        // 3. Draw 2D logic canvas in the background layer, clipped to the live editor viewport
+        let bg_painter = ctx.layer_painter(egui::LayerId::background());
+        let canvas_painter = if self.ui.mode == state::AppMode::Editor
+            && let Some((vx, vy, vw, vh)) = self.ui.canvas_viewport
+        {
+            let vp_rect =
+                egui::Rect::from_min_size(egui::pos2(vx, vy), egui::vec2(vw.max(1.0), vh.max(1.0)));
+            bg_painter.with_clip_rect(vp_rect)
+        } else {
+            bg_painter
+        };
+        self.draw_on_painter(&canvas_painter);
 
         // 4. Flush any pending viewport commands (fullscreen / resolution changes)
         for cmd in self.ui.pending_viewport_commands.drain(..) {
@@ -810,19 +1368,11 @@ impl Editor {
         }
 
         // 3. Remap undo and redo history stacks
-        for snap in &mut self.history.undo_stack {
-            remap_visual_components_and_connections(
-                &mut snap.components,
-                &mut snap.connections,
-                map,
-            );
+        for cmd in &mut self.history.undo_stack {
+            cmd.remap_subchips(map);
         }
-        for snap in &mut self.history.redo_stack {
-            remap_visual_components_and_connections(
-                &mut snap.components,
-                &mut snap.connections,
-                map,
-            );
+        for cmd in &mut self.history.redo_stack {
+            cmd.remap_subchips(map);
         }
 
         // 4. Remap internal SubChip references inside engine.library and global_library

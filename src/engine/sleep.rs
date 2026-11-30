@@ -64,12 +64,7 @@ impl SleepDomain {
 
         // Enqueue external dependents of latches to ensure downstream logic settles
         for &latch_idx in &self.latch_indices {
-            if latch_idx < sim.nodes.dependents.len() {
-                let deps = sim.nodes.dependents[latch_idx].clone();
-                for dep in deps {
-                    sim.enqueue_internal(dep as usize);
-                }
-            }
+            sim.enqueue_dependents(latch_idx);
         }
     }
 
@@ -105,12 +100,7 @@ impl SleepDomain {
 
         // Enqueue external dependents of latches
         for &latch_idx in &self.latch_indices {
-            if latch_idx < sim.nodes.dependents.len() {
-                let deps = sim.nodes.dependents[latch_idx].clone();
-                for dep in deps {
-                    sim.enqueue_internal(dep as usize);
-                }
-            }
+            sim.enqueue_dependents(latch_idx);
         }
 
         self.is_sleeping = false;

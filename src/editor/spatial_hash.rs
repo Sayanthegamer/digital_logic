@@ -122,16 +122,8 @@ impl super::Editor {
     }
 
     fn insert_wire_into_grid(&mut self, conn: crate::editor::types::VisualConnection) {
-        let src_comp = self
-            .circuit
-            .components
-            .iter()
-            .find(|c| c.id == conn.src_comp_id);
-        let tgt_comp = self
-            .circuit
-            .components
-            .iter()
-            .find(|c| c.id == conn.tgt_comp_id);
+        let src_comp = self.get_component(conn.src_comp_id);
+        let tgt_comp = self.get_component(conn.tgt_comp_id);
 
         if let (Some(src), Some(tgt)) = (src_comp, tgt_comp) {
             let (src_pos, tgt_pos) = self.get_connection_ports(&conn, src, tgt);

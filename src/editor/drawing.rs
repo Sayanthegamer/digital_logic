@@ -28,32 +28,63 @@ impl Editor {
         let sw = self.screen_width();
         let sh = self.screen_height();
 
-        // Clear background with dark slate-navy
+        // Clear background with deep obsidian canvas color
         draw_rect(painter, 0.0, 0.0, sw, sh, theme::BG_CANVAS.mq());
 
-        // Draw grid - performance optimized camera fading
-        if self.canvas.zoom >= 0.25 {
-            let cell_size = (40.0 * self.canvas.zoom).max(4.0);
-            let offset_x = self.canvas.pan.x % cell_size;
-            let offset_y = self.canvas.pan.y % cell_size;
+        // Adaptive 2-tier precision grid (minor dots + major crosshairs every 5 cells)
+        if self.canvas.zoom >= 0.20 {
+            let cell_size = (40.0 * self.canvas.zoom).max(6.0);
+            let major_period = 5i32;
 
-            let grid_alpha = if self.canvas.zoom < 0.6 {
-                ((self.canvas.zoom - 0.25) / 0.35) * 0.15
-            } else {
-                0.15
-            };
+            let start_col = ((-self.canvas.pan.x) / cell_size).floor() as i32 - 1;
+            let end_col = ((sw - self.canvas.pan.x) / cell_size).ceil() as i32 + 1;
+            let start_row = ((-self.canvas.pan.y) / cell_size).floor() as i32 - 1;
+            let end_row = ((sh - self.canvas.pan.y) / cell_size).ceil() as i32 + 1;
 
-            let grid_color = theme::BORDER.mq_with_alpha(grid_alpha);
+            let minor_alpha = ((self.canvas.zoom - 0.35) / 0.35).clamp(0.0, 1.0) * 0.24;
+            let major_alpha = ((self.canvas.zoom - 0.20) / 0.25).clamp(0.0, 1.0) * 0.34;
+            let minor_color = theme::TEXT_SECONDARY.mq_with_alpha(minor_alpha);
+            let major_color = theme::BORDER.mq_with_alpha(major_alpha + 0.08);
+            let cross_arm = (3.0 * self.canvas.zoom).clamp(2.0, 4.5);
 
-            for x in
-                (0..=(sw as i32 / cell_size as i32 + 1)).map(|i| i as f32 * cell_size + offset_x)
-            {
-                draw_line_seg(painter, x, 0.0, x, sh, 1.0, grid_color);
-            }
-            for y in
-                (0..=(sh as i32 / cell_size as i32 + 1)).map(|i| i as f32 * cell_size + offset_y)
-            {
-                draw_line_seg(painter, 0.0, y, sw, y, 1.0, grid_color);
+            for col in start_col..=end_col {
+                let x = col as f32 * cell_size + self.canvas.pan.x;
+                let is_major_col = col.rem_euclid(major_period) == 0;
+                for row in start_row..=end_row {
+                    let is_major = is_major_col && row.rem_euclid(major_period) == 0;
+                    if !is_major && minor_alpha <= 0.01 {
+                        continue;
+                    }
+                    let y = row as f32 * cell_size + self.canvas.pan.y;
+                    if is_major {
+                        draw_line_seg(
+                            painter,
+                            x - cross_arm,
+                            y,
+                            x + cross_arm,
+                            y,
+                            1.0,
+                            major_color,
+                        );
+                        draw_line_seg(
+                            painter,
+                            x,
+                            y - cross_arm,
+                            x,
+                            y + cross_arm,
+                            1.0,
+                            major_color,
+                        );
+                    } else {
+                        draw_circle_filled(
+                            painter,
+                            x,
+                            y,
+                            (1.1 * self.canvas.zoom).clamp(0.75, 1.6),
+                            minor_color,
+                        );
+                    }
+                }
             }
         }
 
@@ -62,53 +93,107 @@ impl Editor {
             return;
         }
 
+        if self.canvas.spatial_grid.item_cells.len() != self.circuit.components.len()
+            || self.canvas.wire_spatial_grid.item_cells.len() != self.circuit.connections.len()
+        {
+            self.rebuild_comp_map();
+            self.rebuild_spatial_grid();
+        }
+
         let top_left = self.to_world_space(vec2(0.0, 0.0));
-        let bottom_right = self.to_world_space(vec2(sw, sh));
-        let viewport_pad = 500.0;
-        let viewport_rect = Rect::new(
-            top_left.x - viewport_pad,
-            top_left.y - viewport_pad,
-            (bottom_right.x - top_left.x) + viewport_pad * 2.0,
-            (bottom_right.y - top_left.y) + viewport_pad * 2.0,
+        let bottom_right = self.to_world_space(vec2(sw.max(1.0), sh.max(1.0)));
+        let screen_world = Rect::new(
+            top_left.x,
+            top_left.y,
+            (bottom_right.x - top_left.x).max(1.0),
+            (bottom_right.y - top_left.y).max(1.0),
         );
+        let viewport_pad = 500.0;
+        let zoom_bridge_enabled =
+            self.canvas.zoom >= 0.38 && self.circuit.connections.len() <= 2_500;
 
-        // 0. Build O(1) lookup map for components to avoid O(N^2) rendering bottleneck
-        let mut comp_map = std::collections::HashMap::with_capacity(self.circuit.components.len());
-        for comp in &self.circuit.components {
-            comp_map.insert(comp.id, comp);
-        }
-
-        // 1. Query visible wires from spatial hash grid first, then find intersections only on visible wires
-        let visible_wires = self.canvas.wire_spatial_grid.query_rect(viewport_rect);
-        let mut sorted_visible_wires: Vec<&crate::editor::types::VisualConnection> =
-            visible_wires.iter().collect();
-        sorted_visible_wires
-            .sort_unstable_by_key(|w| (w.src_comp_id, w.src_port, w.tgt_comp_id, w.tgt_port));
-
-        // Skip O(K) crossing/bridge-arc search when zoomed out (< 0.38) or viewing > 2,500 simultaneous wires
-        let intersections = if self.canvas.zoom >= 0.38 && sorted_visible_wires.len() <= 2_500 {
-            self.find_wire_intersections(&sorted_visible_wires)
-        } else {
-            Vec::new()
+        let needs_cache_rebuild = {
+            let cache = self.canvas.render_cache.borrow();
+            cache.rebuilds == 0
+                || cache.topology_epoch != self.canvas.topology_epoch
+                || cache.zoom_bridge_enabled != zoom_bridge_enabled
+                || cache.covered_world_rect.w <= 0.0
+                || cache.covered_world_rect.h <= 0.0
+                || screen_world.x < cache.covered_world_rect.x
+                || screen_world.y < cache.covered_world_rect.y
+                || screen_world.x + screen_world.w > cache.covered_world_rect.right()
+                || screen_world.y + screen_world.h > cache.covered_world_rect.bottom()
         };
-        let mut upper_gaps: std::collections::HashMap<
-            crate::editor::types::VisualConnection,
-            Vec<(Vec2, f32)>,
-        > = std::collections::HashMap::new();
-        for int in &intersections {
-            if int.junction_type == crate::editor::wire_junctions::JunctionType::Crossing
-                && let Some(upper) = int.upper_conn
-            {
-                upper_gaps
-                    .entry(upper)
-                    .or_default()
-                    .push((int.point, int.lower_thickness));
+
+        if needs_cache_rebuild {
+            let covered_rect = Rect::new(
+                screen_world.x - viewport_pad,
+                screen_world.y - viewport_pad,
+                screen_world.w + viewport_pad * 2.0,
+                screen_world.h + viewport_pad * 2.0,
+            );
+            let visible_wires_set = self.canvas.wire_spatial_grid.query_rect(covered_rect);
+            let mut sorted_visible_wires: Vec<VisualConnection> =
+                visible_wires_set.into_iter().collect();
+            sorted_visible_wires
+                .sort_unstable_by_key(|w| (w.src_comp_id, w.src_port, w.tgt_comp_id, w.tgt_port));
+
+            let intersections = if zoom_bridge_enabled && sorted_visible_wires.len() <= 2_500 {
+                let refs: Vec<&VisualConnection> = sorted_visible_wires.iter().collect();
+                self.find_wire_intersections_world(&refs, covered_rect)
+            } else {
+                Vec::new()
+            };
+
+            let mut upper_gaps: std::collections::HashMap<
+                VisualConnection,
+                Vec<crate::editor::state::WorldGap>,
+            > = std::collections::HashMap::new();
+            for int in &intersections {
+                if int.junction_type == crate::editor::wire_junctions::JunctionType::Crossing
+                    && let Some(upper) = int.upper_conn
+                    && let Some(lower) = int.lower_conn
+                {
+                    upper_gaps
+                        .entry(upper)
+                        .or_default()
+                        .push(crate::editor::state::WorldGap {
+                            point_world: int.point,
+                            lower_conn: lower,
+                        });
+                }
             }
+
+            let mut visible_comp_ids: Vec<usize> = self
+                .canvas
+                .spatial_grid
+                .query_rect(covered_rect)
+                .into_iter()
+                .collect();
+            visible_comp_ids.sort_unstable();
+
+            let mut cache = self.canvas.render_cache.borrow_mut();
+            cache.topology_epoch = self.canvas.topology_epoch;
+            cache.covered_world_rect = covered_rect;
+            cache.zoom_bridge_enabled = zoom_bridge_enabled;
+            cache.sorted_visible_wires = sorted_visible_wires;
+            cache.intersections = intersections;
+            cache.upper_gaps = upper_gaps;
+            cache.visible_comp_ids = visible_comp_ids;
+            cache.label_galleys.clear();
+            cache.rebuilds += 1;
         }
 
-        for wire in sorted_visible_wires {
-            let src_comp = comp_map.get(&wire.src_comp_id).copied();
-            let tgt_comp = comp_map.get(&wire.tgt_comp_id).copied();
+        let drawn_count = self.canvas.render_cache.borrow().visible_comp_ids.len();
+        self.ui.drawn_components = drawn_count;
+
+        let cache = self.canvas.render_cache.borrow();
+        let viewport_rect = cache.covered_world_rect;
+        let mut gaps_screen_buf: Vec<(Vec2, f32)> = Vec::new();
+
+        for wire in &cache.sorted_visible_wires {
+            let src_comp = self.get_component(wire.src_comp_id);
+            let tgt_comp = self.get_component(wire.tgt_comp_id);
 
             if let (Some(src), Some(tgt)) = (src_comp, tgt_comp) {
                 let (src_p, tgt_p) = self.get_connection_ports(wire, src, tgt);
@@ -120,10 +205,10 @@ impl Editor {
                     .port_to_sim_gate_map
                     .get(&(wire.src_comp_id, wire.src_port))
                 {
-                    self.engine.simulator.get_raw_state(gate_idx)
+                    self.read_gate_raw_state(gate_idx)
                 } else if src.comp_type == ComponentType::Input {
                     if let Some(&gate_idx) = self.engine.visual_to_sim_map.get(&src.id) {
-                        self.engine.simulator.get_raw_state(gate_idx)
+                        self.read_gate_raw_state(gate_idx)
                     } else {
                         0b00
                     }
@@ -139,11 +224,15 @@ impl Editor {
                     .map(|dy| self.to_screen_space(Vec2::new(0.0, dy)).y);
                 self.canvas.current_wire_detour_screen.set(detour_screen);
                 let is_bus = self.is_bus_connection(wire);
-                let empty_gaps = &[];
-                let gaps = upper_gaps
-                    .get(wire)
-                    .map(|v| v.as_slice())
-                    .unwrap_or(empty_gaps);
+
+                gaps_screen_buf.clear();
+                if let Some(world_gaps) = cache.upper_gaps.get(wire) {
+                    for wg in world_gaps {
+                        let (_, lower_thickness) = self.get_connection_style(&wg.lower_conn);
+                        gaps_screen_buf
+                            .push((self.to_screen_space(wg.point_world), lower_thickness));
+                    }
+                }
 
                 self.draw_manhattan_wire(
                     painter,
@@ -155,14 +244,14 @@ impl Editor {
                     is_selected,
                     wire_color_override,
                     is_bus,
-                    gaps,
+                    &gaps_screen_buf,
                 );
                 self.canvas.current_wire_detour_screen.set(None);
             }
         }
 
-        // 1.1 Draw Wire Junction/Crossing Indicators
-        self.draw_wire_junctions(painter, &intersections);
+        // 1.1 Draw cached world-space Wire Junction/Crossing Indicators with live 4-state colors
+        self.draw_wire_junctions_world(painter, &cache.intersections);
 
         // Draw active wire drag preview
         if let Some((src_id, src_port, src_is_input)) = self.canvas.active_wire_drag
@@ -256,23 +345,25 @@ impl Editor {
             }
         }
 
-        // 1.9 Pre-calculate input port states for visible wires to avoid scanning off-screen circuit
-        let mut input_port_states = std::collections::HashMap::with_capacity(visible_wires.len());
-        for wire in &visible_wires {
-            let state = self.get_wire_state(wire.src_comp_id, wire.src_port);
-            input_port_states.insert((wire.tgt_comp_id, wire.tgt_port), state);
+        // 1.9 Pre-calculate 4-state input port signals for cached visible wires (preserving 0b11 Contention & 0b00 Floating)
+        let mut input_port_raw_states: std::collections::HashMap<(usize, usize), u8> =
+            std::collections::HashMap::with_capacity(cache.sorted_visible_wires.len());
+        for wire in &cache.sorted_visible_wires {
+            let sig = self.get_raw_wire_state(wire.src_comp_id, wire.src_port);
+            input_port_raw_states
+                .entry((wire.tgt_comp_id, wire.tgt_port))
+                .and_modify(|prev| {
+                    *prev = match (*prev, sig) {
+                        (0b00, s) | (s, 0b00) => s,
+                        (a, b) if a == b => a,
+                        _ => 0b11,
+                    };
+                })
+                .or_insert(sig);
         }
 
-        // 2. Draw Components
-        let mut visible_comp_ids: Vec<usize> = self
-            .canvas
-            .spatial_grid
-            .query_rect(viewport_rect)
-            .into_iter()
-            .collect();
-        visible_comp_ids.sort_unstable();
-
-        self.ui.drawn_components = visible_comp_ids.len();
+        // 2. Draw Cached Visible Components
+        let visible_comp_ids = &cache.visible_comp_ids;
 
         if self.ui.debug_cull_bounds {
             let r = viewport_rect;
@@ -316,8 +407,8 @@ impl Editor {
             }
         }
 
-        for &comp_id in &visible_comp_ids {
-            let Some(comp) = comp_map.get(&comp_id) else {
+        for &comp_id in visible_comp_ids {
+            let Some(comp) = self.get_component(comp_id) else {
                 continue;
             };
 
@@ -328,7 +419,7 @@ impl Editor {
             let is_input_active =
                 if matches!(comp.comp_type, ComponentType::Input | ComponentType::Output) {
                     if let Some(&gate_idx) = self.engine.visual_to_sim_map.get(&comp.id) {
-                        self.engine.simulator.get_state(gate_idx)
+                        self.read_gate_state(gate_idx)
                     } else {
                         false
                     }
@@ -400,24 +491,26 @@ impl Editor {
             } else {
                 match comp.comp_type {
                     ComponentType::Nand => theme::COMP_NAND.mq(),
-                    ComponentType::Clock => theme::ACCENT_PRIMARY.mq(),
+                    ComponentType::Clock => theme::COMP_CLOCK.mq(),
                     ComponentType::Input | ComponentType::Output => {
                         if is_input_active {
                             theme::ACCENT_ACTIVE.mq()
                         } else {
-                            theme::ACCENT_GENERIC.mq()
+                            theme::SIGNAL_FLOATING.mq()
                         }
                     }
                     ComponentType::SubChip(_) => theme::COMP_SUBCHIP.mq(),
                     ComponentType::SevenSegment => theme::COMP_SEVENSEG.mq(),
-                    ComponentType::TriStateBuffer => theme::COMP_NAND.mq(),
+                    ComponentType::TriStateBuffer => theme::COMP_TRISTATE.mq(),
                     ComponentType::Junction
                     | ComponentType::BusJoiner
-                    | ComponentType::BusSplitter => theme::ACCENT_GENERIC.mq(),
+                    | ComponentType::BusSplitter => theme::SIGNAL_FLOATING.mq(),
                 }
             };
 
             let corner_radius = 6.0 * self.canvas.zoom;
+            let is_comp_selected = self.canvas.selected_comp_id == Some(comp.id)
+                || self.canvas.selected_comp_ids.contains(&comp.id);
 
             if self.canvas.zoom < 0.1 {
                 draw_rect(
@@ -431,29 +524,268 @@ impl Editor {
                 continue;
             }
 
-            draw_rounded_rect(
-                painter,
-                screen_pos.x,
-                screen_pos.y,
-                comp_width,
-                comp_height,
-                corner_radius,
-                theme::BG_CANVAS.mq(),
-            );
-            draw_rounded_rect_lines(
-                painter,
-                screen_pos.x,
-                screen_pos.y,
-                comp_width,
-                comp_height,
-                corner_radius,
-                2.0 * self.canvas.zoom,
-                accent_color,
-            );
+            let cx = screen_pos.x + comp_width * 0.5;
+            let cy = screen_pos.y + comp_height * 0.5;
 
-            if self.canvas.selected_comp_id == Some(comp.id)
-                || self.canvas.selected_comp_ids.contains(&comp.id)
-            {
+            match comp.comp_type {
+                ComponentType::Nand => {
+                    draw_nand_gate_shape(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        self.canvas.zoom,
+                        theme::BG_SURFACE.mq(),
+                        accent_color,
+                    );
+                }
+                ComponentType::TriStateBuffer => {
+                    draw_tristate_shape(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        self.canvas.zoom,
+                        theme::BG_SURFACE.mq(),
+                        accent_color,
+                    );
+                }
+                ComponentType::Input => {
+                    draw_rounded_rect(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        corner_radius,
+                        theme::BG_SURFACE.mq(),
+                    );
+                    draw_rounded_rect_lines(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        corner_radius,
+                        2.0 * self.canvas.zoom,
+                        accent_color,
+                    );
+                    // Tactile LED indicator / toggle thumb
+                    let led_r = (5.0 * self.canvas.zoom).max(2.0);
+                    let led_x = screen_pos.x + 12.0 * self.canvas.zoom;
+                    let led_col = if is_input_active {
+                        theme::ACCENT_ACTIVE.mq()
+                    } else {
+                        theme::SIGNAL_LOW.mq()
+                    };
+                    if is_input_active {
+                        draw_circle_filled(
+                            painter,
+                            led_x,
+                            cy,
+                            led_r + 3.0 * self.canvas.zoom,
+                            theme::ACCENT_ACTIVE.mq_with_alpha(0.25),
+                        );
+                    }
+                    draw_circle_filled(painter, led_x, cy, led_r, led_col);
+                }
+                ComponentType::Output => {
+                    let in_raw = input_port_raw_states
+                        .get(&(comp.id, 0))
+                        .copied()
+                        .unwrap_or(0b00);
+                    let probe_color = if in_raw == 0b11 {
+                        theme::SIGNAL_CONTENTION.mq()
+                    } else if is_input_active {
+                        theme::ACCENT_ACTIVE.mq()
+                    } else {
+                        theme::BORDER.mq()
+                    };
+                    draw_rounded_rect(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        comp_height * 0.35,
+                        theme::BG_SURFACE.mq(),
+                    );
+                    draw_rounded_rect_lines(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        comp_height * 0.35,
+                        2.0 * self.canvas.zoom,
+                        probe_color,
+                    );
+                    let led_r = (6.0 * self.canvas.zoom).max(2.5);
+                    let led_x = screen_pos.x + comp_width - 13.0 * self.canvas.zoom;
+                    if is_input_active {
+                        draw_circle_filled(
+                            painter,
+                            led_x,
+                            cy,
+                            led_r + 4.0 * self.canvas.zoom,
+                            theme::ACCENT_ACTIVE.mq_with_alpha(0.28),
+                        );
+                        draw_circle_filled(painter, led_x, cy, led_r, theme::ACCENT_ACTIVE.mq());
+                    } else {
+                        draw_circle_filled(painter, led_x, cy, led_r, theme::BG_CANVAS.mq());
+                        draw_circle_lines(
+                            painter,
+                            led_x,
+                            cy,
+                            led_r,
+                            1.2 * self.canvas.zoom,
+                            probe_color,
+                        );
+                    }
+                }
+                ComponentType::Clock => {
+                    let clk_high = self
+                        .engine
+                        .visual_to_sim_map
+                        .get(&comp.id)
+                        .is_some_and(|&g| self.read_gate_state(g));
+                    let clk_border = if clk_high {
+                        theme::SIGNAL_HIGH.mq()
+                    } else {
+                        accent_color
+                    };
+                    draw_rounded_rect(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        corner_radius,
+                        theme::BG_SURFACE.mq(),
+                    );
+                    draw_rounded_rect_lines(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        corner_radius,
+                        2.0 * self.canvas.zoom,
+                        clk_border,
+                    );
+                    if self.canvas.zoom >= 0.4 {
+                        draw_clock_waveform(
+                            painter,
+                            screen_pos.x + 15.0 * self.canvas.zoom,
+                            cy,
+                            14.0 * self.canvas.zoom,
+                            10.0 * self.canvas.zoom,
+                            1.5 * self.canvas.zoom,
+                            clk_border,
+                        );
+                    }
+                }
+                ComponentType::SubChip(_) => {
+                    draw_rounded_rect(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        corner_radius,
+                        theme::BG_PANEL.mq(),
+                    );
+                    // Subtle IC header tint band
+                    let header_h = (18.0 * self.canvas.zoom).min(comp_height * 0.35);
+                    draw_rounded_rect(
+                        painter,
+                        screen_pos.x + 1.0,
+                        screen_pos.y + 1.0,
+                        (comp_width - 2.0).max(1.0),
+                        header_h,
+                        corner_radius * 0.8,
+                        Color::new(accent_color.r, accent_color.g, accent_color.b, 0.16),
+                    );
+                    // Classic top IC DIP alignment notch
+                    if self.canvas.zoom >= 0.4 {
+                        draw_circle_filled(
+                            painter,
+                            cx,
+                            screen_pos.y + 2.0 * self.canvas.zoom,
+                            (4.0 * self.canvas.zoom).min(comp_width * 0.08),
+                            theme::BG_CANVAS.mq(),
+                        );
+                    }
+                    // Alt X-Ray Peek: render translucent mini blueprint gates inside SubChip box
+                    if self.canvas.xray_peek
+                        && let ComponentType::SubChip(bp_idx) = comp.comp_type
+                        && let Some(bp) = self.engine.library.get(bp_idx)
+                        && !bp.components.is_empty()
+                    {
+                        let (mut bmin_x, mut bmin_y) = (f32::MAX, f32::MAX);
+                        let (mut bmax_x, mut bmax_y) = (f32::MIN, f32::MIN);
+                        for ic in &bp.components {
+                            bmin_x = bmin_x.min(ic.pos.0);
+                            bmin_y = bmin_y.min(ic.pos.1);
+                            bmax_x = bmax_x.max(ic.pos.0 + 40.0);
+                            bmax_y = bmax_y.max(ic.pos.1 + 30.0);
+                        }
+                        let bw = (bmax_x - bmin_x).max(40.0);
+                        let bh = (bmax_y - bmin_y).max(30.0);
+                        let pad = 10.0 * self.canvas.zoom;
+                        let iw = (comp_width - pad * 2.0).max(10.0);
+                        let ih = (comp_height - pad * 2.0).max(10.0);
+                        for ic in bp.components.iter().take(64) {
+                            let nx = (ic.pos.0 - bmin_x) / bw;
+                            let ny = (ic.pos.1 - bmin_y) / bh;
+                            draw_rounded_rect(
+                                painter,
+                                screen_pos.x + pad + nx * (iw - 8.0),
+                                screen_pos.y + pad + ny * (ih - 6.0),
+                                7.0 * self.canvas.zoom.max(0.4),
+                                5.0 * self.canvas.zoom.max(0.4),
+                                1.5,
+                                theme::SIGNAL_HIGH.mq_with_alpha(0.35),
+                            );
+                        }
+                    }
+                    draw_rounded_rect_lines(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        corner_radius,
+                        2.0 * self.canvas.zoom,
+                        accent_color,
+                    );
+                }
+                _ => {
+                    draw_rounded_rect(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        corner_radius,
+                        theme::BG_PANEL.mq(),
+                    );
+                    draw_rounded_rect_lines(
+                        painter,
+                        screen_pos.x,
+                        screen_pos.y,
+                        comp_width,
+                        comp_height,
+                        corner_radius,
+                        2.0 * self.canvas.zoom,
+                        accent_color,
+                    );
+                }
+            }
+
+            if is_comp_selected {
                 let offset = 3.0 * self.canvas.zoom;
                 draw_rounded_rect_lines(
                     painter,
@@ -463,29 +795,61 @@ impl Editor {
                     comp_height + offset * 2.0,
                     corner_radius + offset,
                     1.5 * self.canvas.zoom,
-                    theme::ACCENT_PRIMARY.mq_with_alpha(0.8),
+                    theme::ACCENT_PRIMARY.mq_with_alpha(0.85),
                 );
             }
 
             if comp.comp_type != ComponentType::SevenSegment && self.canvas.zoom >= 0.35 {
-                let font_size = 13.0 * self.canvas.zoom;
+                let font_size = 12.5 * self.canvas.zoom;
 
-                let display_label = match comp.comp_type {
-                    ComponentType::Input | ComponentType::Output => {
+                let (label_x, label_text) = match comp.comp_type {
+                    ComponentType::Input => (
+                        cx + 6.0 * self.canvas.zoom,
                         format!(
                             "{} [{}]",
                             comp.label,
                             if is_input_active { "1" } else { "0" }
-                        )
+                        ),
+                    ),
+                    ComponentType::Output => (
+                        cx - 6.0 * self.canvas.zoom,
+                        format!(
+                            "{} [{}]",
+                            comp.label,
+                            if is_input_active { "1" } else { "0" }
+                        ),
+                    ),
+                    ComponentType::Clock => (cx + 7.0 * self.canvas.zoom, comp.label.clone()),
+                    ComponentType::Nand => (cx - 4.0 * self.canvas.zoom, "&".to_string()),
+                    ComponentType::BusJoiner | ComponentType::BusSplitter => {
+                        let bw = comp.bus_width();
+                        // Compute live hex readout across bus bits
+                        let mut val = 0u64;
+                        for b in 0..bw.min(64) {
+                            let bit_high = if comp.comp_type == ComponentType::BusJoiner {
+                                input_port_raw_states
+                                    .get(&(comp.id, b))
+                                    .copied()
+                                    .unwrap_or(0b00)
+                                    == 0b10
+                            } else {
+                                self.get_wire_state(comp.id, b)
+                            };
+                            if bit_high {
+                                val |= 1u64 << b;
+                            }
+                        }
+                        let hex_digits = bw.div_ceil(4).max(1);
+                        (cx, format!("0x{:0width$X}", val, width = hex_digits))
                     }
-                    _ => comp.label.clone(),
+                    _ => (cx, comp.label.clone()),
                 };
 
                 draw_text_centered(
                     painter,
-                    &display_label,
-                    screen_pos.x + comp_width / 2.0,
-                    screen_pos.y + comp_height / 2.0,
+                    &label_text,
+                    label_x,
+                    cy,
                     font_size,
                     theme::TEXT_PRIMARY.mq(),
                 );
@@ -497,7 +861,6 @@ impl Editor {
 
             let (inputs_count, outputs_count) =
                 self.get_component_ports_count_with_width(comp.comp_type, Some(comp.bus_width()));
-            let port_radius = 4.0 * self.canvas.zoom;
 
             let mut seg_states = [false; 8];
 
@@ -505,36 +868,21 @@ impl Editor {
             for i in 0..inputs_count {
                 let port_pos = self.to_screen_space(comp.input_port_pos(i, inputs_count));
 
-                let input_active = input_port_states
+                let raw_in = input_port_raw_states
                     .get(&(comp.id, i))
                     .copied()
-                    .unwrap_or(false);
+                    .unwrap_or(0b00);
 
                 if comp.comp_type == ComponentType::SevenSegment && i < 8 {
-                    seg_states[i] = input_active;
+                    seg_states[i] = raw_in == 0b10;
                 }
 
-                let port_color = if input_active {
-                    theme::ACCENT_PRIMARY.mq()
-                } else {
-                    theme::ACCENT_INACTIVE.mq()
-                };
-
-                if input_active {
-                    draw_circle_filled(
-                        painter,
-                        port_pos.x,
-                        port_pos.y,
-                        port_radius + 2.0 * self.canvas.zoom,
-                        theme::ACCENT_PRIMARY.mq_with_alpha(0.2),
-                    );
-                }
-                draw_circle_filled(painter, port_pos.x, port_pos.y, port_radius, port_color);
-                draw_circle_filled(
+                draw_signal_pin(
                     painter,
                     port_pos.x,
                     port_pos.y,
-                    2.0 * self.canvas.zoom,
+                    self.canvas.zoom,
+                    raw_in,
                     theme::BG_PANEL.mq(),
                 );
             }
@@ -542,36 +890,21 @@ impl Editor {
             for o in 0..outputs_count {
                 let port_pos = self.to_screen_space(comp.output_port_pos(o, outputs_count));
 
-                let output_active =
+                let raw_out =
                     if let Some(&gate_idx) = self.engine.port_to_sim_gate_map.get(&(comp.id, o)) {
-                        self.engine.simulator.get_state(gate_idx)
+                        self.read_gate_raw_state(gate_idx)
                     } else if comp.comp_type == ComponentType::Input {
-                        is_input_active
+                        if is_input_active { 0b10 } else { 0b01 }
                     } else {
-                        false
+                        0b00
                     };
 
-                let port_color = if output_active {
-                    theme::ACCENT_PRIMARY.mq()
-                } else {
-                    theme::ACCENT_INACTIVE.mq()
-                };
-
-                if output_active {
-                    draw_circle_filled(
-                        painter,
-                        port_pos.x,
-                        port_pos.y,
-                        port_radius + 2.0 * self.canvas.zoom,
-                        theme::ACCENT_PRIMARY.mq_with_alpha(0.2),
-                    );
-                }
-                draw_circle_filled(painter, port_pos.x, port_pos.y, port_radius, port_color);
-                draw_circle_filled(
+                draw_signal_pin(
                     painter,
                     port_pos.x,
                     port_pos.y,
-                    2.0 * self.canvas.zoom,
+                    self.canvas.zoom,
+                    raw_out,
                     theme::BG_PANEL.mq(),
                 );
             }
@@ -706,6 +1039,112 @@ impl Editor {
                 radius,
                 theme::ACCENT_PRIMARY.mq_with_alpha(0.2 - pulse * 0.1),
             );
+
+            // Live Signal Probe Value Pill next to hovered pin
+            let sig_state = if is_input {
+                input_port_raw_states
+                    .get(&(comp_id, port_idx))
+                    .copied()
+                    .unwrap_or(0b00)
+            } else if let Some(&gate_idx) =
+                self.engine.port_to_sim_gate_map.get(&(comp_id, port_idx))
+            {
+                self.read_gate_raw_state(gate_idx)
+            } else if comp.comp_type == ComponentType::Input
+                && let Some(&g) = self.engine.visual_to_sim_map.get(&comp_id)
+            {
+                self.read_gate_raw_state(g)
+            } else {
+                0b00
+            };
+            let sig_text = match sig_state {
+                0b10 => "HIGH 1",
+                0b01 => "LOW 0",
+                0b11 => "CONTENTION!",
+                _ => "HI-Z",
+            };
+            let sig_col = theme::signal_color_for_state(sig_state).mq();
+            let px = pos.x + 12.0;
+            let py = pos.y - 22.0;
+            draw_rounded_rect(
+                painter,
+                px,
+                py,
+                86.0,
+                18.0,
+                4.0,
+                theme::BG_SURFACE.mq_with_alpha(0.95),
+            );
+            draw_rounded_rect_lines(painter, px, py, 86.0, 18.0, 4.0, 1.0, sig_col);
+            draw_text_centered(painter, sig_text, px + 43.0, py + 9.0, 10.5, sig_col);
+        }
+
+        // Floating Corner Minimap for large schematics
+        if self.ui.show_minimap && self.circuit.components.len() >= 12 {
+            let (vx, vy, vw, vh) = self.ui.canvas_viewport.unwrap_or((0.0, 0.0, sw, sh));
+            if vw > 360.0 && vh > 240.0 {
+                let (mut wmin_x, mut wmin_y) = (f32::MAX, f32::MAX);
+                let (mut wmax_x, mut wmax_y) = (f32::MIN, f32::MIN);
+                for c in &self.circuit.components {
+                    wmin_x = wmin_x.min(c.pos.x);
+                    wmin_y = wmin_y.min(c.pos.y);
+                    wmax_x = wmax_x.max(c.pos.x + c.width);
+                    wmax_y = wmax_y.max(c.pos.y + c.height);
+                }
+                let map_w = 136.0;
+                let map_h = 88.0;
+                let mx = vx + vw - map_w - 14.0;
+                let my = vy + vh - map_h - 14.0;
+                draw_rounded_rect(
+                    painter,
+                    mx,
+                    my,
+                    map_w,
+                    map_h,
+                    6.0,
+                    theme::BG_PANEL.mq_with_alpha(0.88),
+                );
+                draw_rounded_rect_lines(
+                    painter,
+                    mx,
+                    my,
+                    map_w,
+                    map_h,
+                    6.0,
+                    1.0,
+                    theme::BORDER.mq(),
+                );
+                let span_x = (wmax_x - wmin_x).max(100.0);
+                let span_y = (wmax_y - wmin_y).max(100.0);
+                let scale = ((map_w - 12.0) / span_x).min((map_h - 12.0) / span_y);
+                for c in self.circuit.components.iter().take(400) {
+                    let cx = mx + 6.0 + (c.pos.x - wmin_x) * scale;
+                    let cy = my + 6.0 + (c.pos.y - wmin_y) * scale;
+                    draw_rect(
+                        painter,
+                        cx,
+                        cy,
+                        (c.width * scale).max(2.0),
+                        (c.height * scale).max(2.0),
+                        theme::TEXT_SECONDARY.mq_with_alpha(0.65),
+                    );
+                }
+                let tl_w = self.to_world_space(vec2(vx, vy));
+                let br_w = self.to_world_space(vec2(vx + vw, vy + vh));
+                let fx0 = (mx + 6.0 + (tl_w.x - wmin_x) * scale).clamp(mx, mx + map_w);
+                let fy0 = (my + 6.0 + (tl_w.y - wmin_y) * scale).clamp(my, my + map_h);
+                let fx1 = (mx + 6.0 + (br_w.x - wmin_x) * scale).clamp(mx, mx + map_w);
+                let fy1 = (my + 6.0 + (br_w.y - wmin_y) * scale).clamp(my, my + map_h);
+                draw_rect_lines(
+                    painter,
+                    fx0,
+                    fy0,
+                    (fx1 - fx0).max(4.0),
+                    (fy1 - fy0).max(4.0),
+                    1.2,
+                    theme::SIGNAL_HIGH.mq(),
+                );
+            }
         }
 
         // Draw Keyboard Tab Focus Ring

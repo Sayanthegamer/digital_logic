@@ -5,6 +5,7 @@ pub enum GateType {
     Output,
     TriStateBuffer,
     BusResolver,
+    Lut,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -155,6 +156,10 @@ pub struct InstanceTree {
     pub gate_idx: Option<usize>,
     pub sub_instances: std::collections::HashMap<usize, InstanceTree>,
     pub outputs: Vec<OutputSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_gate: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blueprint_idx: Option<usize>,
 }
 
 impl InstanceTree {
@@ -183,6 +188,9 @@ impl InstanceTree {
     pub fn apply_offset(&mut self, offset: usize) {
         if let Some(ref mut idx) = self.gate_idx {
             *idx += offset;
+        }
+        if let Some(ref mut base) = self.base_gate {
+            *base += offset;
         }
         for output in &mut self.outputs {
             if let OutputSource::DrivenByGate(idx) = output {

@@ -13,81 +13,177 @@ impl Editor {
                 ui.set_width(screen_rect.width());
                 ui.set_height(screen_rect.height());
 
-                // Semi-transparent background over the canvas grid
+                // Dark obsidian frosted studio backdrop over the background grid
                 ui.painter()
-                    .rect_filled(screen_rect, 0.0, egui::Color32::from_black_alpha(220));
+                    .rect_filled(screen_rect, 0.0, theme::BG_CANVAS.egui_with_alpha(0.92));
+
+                let mut clicked_new = false;
+                let mut clicked_open = false;
+                let mut clicked_manage = false;
+                let mut clicked_settings = false;
+                let mut clicked_credits = false;
+
+                let is_compact = screen_rect.width() < 760.0;
+                let hero_w = (screen_rect.width() - 48.0).clamp(280.0, 560.0);
 
                 ui.vertical_centered(|ui| {
-                    ui.add_space(screen_rect.height() * 0.2);
+                    ui.add_space((screen_rect.height() * 0.14).max(28.0));
 
-                    // Title
+                    // Top pill badge (sized tightly to label content, centered)
+                    let badge_text = "SILICON EDA WORKBENCH  •  4-STATE ENGINE";
+                    let badge_galley = ui.painter().layout_no_wrap(
+                        badge_text.to_string(),
+                        egui::FontId::proportional(11.0),
+                        theme::SIGNAL_HIGH.egui(),
+                    );
+                    let pill_w = badge_galley.size().x + 28.0;
+                    let (pill_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(pill_w, 26.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(pill_rect, 13.0, theme::BG_SURFACE.egui());
+                    ui.painter().rect_stroke(
+                        pill_rect,
+                        13.0,
+                        egui::Stroke::new(1.0, theme::SIGNAL_HIGH.egui_with_alpha(0.45)),
+                        egui::StrokeKind::Middle,
+                    );
+                    ui.painter().galley(
+                        egui::pos2(
+                            pill_rect.center().x - badge_galley.size().x * 0.5,
+                            pill_rect.center().y - badge_galley.size().y * 0.5,
+                        ),
+                        badge_galley,
+                        theme::SIGNAL_HIGH.egui(),
+                    );
+
+                    ui.add_space(14.0);
                     ui.heading(
                         egui::RichText::new("Digital Logic Simulator")
-                            .size(64.0)
+                            .size(if is_compact { 34.0 } else { 52.0 })
                             .color(theme::TEXT_PRIMARY.egui())
                             .strong(),
                     );
-
-                    ui.add_space(10.0);
+                    ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new("Design, simulate, and build custom chips")
-                            .size(24.0)
-                            .color(theme::TEXT_SECONDARY.egui()),
+                        egui::RichText::new(
+                            "Compose custom silicon from pure NAND primitives up to CPUs",
+                        )
+                        .size(if is_compact { 14.0 } else { 18.0 })
+                        .color(theme::TEXT_SECONDARY.egui()),
                     );
 
-                    ui.add_space(screen_rect.height() * 0.15);
+                    ui.add_space((screen_rect.height() * 0.08).max(24.0));
 
-                    // Menu Buttons
-                    let button_width = 300.0;
-                    let button_height = 50.0;
-                    let font_size = 24.0;
-
-                    let mut clicked_new = false;
-                    let mut clicked_open = false;
-                    let mut clicked_manage = false;
-                    let mut clicked_settings = false;
-                    let mut clicked_credits = false;
-
-                    let menu_btn = |ui: &mut egui::Ui, text: &str, icon: &str| -> bool {
-                        ui.add_sized(
-                            [button_width, button_height],
-                            egui::Button::new(
-                                egui::RichText::new(format!("{}  {}", icon, text))
-                                    .size(font_size)
-                                    .color(theme::TEXT_PRIMARY.egui()),
-                            )
-                            .fill(theme::BG_CANVAS.egui()),
-                        )
-                        .clicked()
+                    let card_w = (hero_w * 0.85).clamp(260.0, 420.0);
+                    let action_card = |ui: &mut egui::Ui,
+                                       title: &str,
+                                       subtitle: &str,
+                                       icon: &str,
+                                       accent: egui::Color32|
+                     -> bool {
+                        let (rect, resp) =
+                            ui.allocate_exact_size(egui::vec2(card_w, 52.0), egui::Sense::click());
+                        let fill = if resp.hovered() {
+                            theme::BG_SURFACE.egui()
+                        } else {
+                            theme::BG_PANEL.egui()
+                        };
+                        let border = if resp.hovered() {
+                            accent
+                        } else {
+                            theme::BORDER.egui()
+                        };
+                        ui.painter().rect_filled(rect, 8.0, fill);
+                        ui.painter().rect_stroke(
+                            rect,
+                            8.0,
+                            egui::Stroke::new(1.0, border),
+                            egui::StrokeKind::Middle,
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 20.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            icon,
+                            egui::FontId::proportional(20.0),
+                            accent,
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 50.0, rect.center().y - 8.0),
+                            egui::Align2::LEFT_CENTER,
+                            title,
+                            egui::FontId::proportional(16.0),
+                            theme::TEXT_PRIMARY.egui(),
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 50.0, rect.center().y + 10.0),
+                            egui::Align2::LEFT_CENTER,
+                            subtitle,
+                            egui::FontId::proportional(11.5),
+                            theme::TEXT_SECONDARY.egui(),
+                        );
+                        resp.clicked()
                     };
 
-                    if menu_btn(ui, "New Project", theme::ICON_ADD) {
+                    if action_card(
+                        ui,
+                        "New Workspace",
+                        "Start a fresh schematic canvas",
+                        theme::ICON_ADD,
+                        theme::ACCENT_ACTIVE.egui(),
+                    ) {
                         clicked_new = true;
                     }
-
-                    ui.add_space(15.0);
-
-                    if menu_btn(ui, "Open Project", theme::ICON_FOLDER) {
+                    ui.add_space(10.0);
+                    if action_card(
+                        ui,
+                        "Open Circuit",
+                        "Load a .logic schematic file",
+                        theme::ICON_FOLDER,
+                        theme::SIGNAL_HIGH.egui(),
+                    ) {
                         clicked_open = true;
                     }
-
-                    ui.add_space(15.0);
-
-                    if menu_btn(ui, "Manage Chips", theme::ICON_EDIT) {
+                    ui.add_space(10.0);
+                    if action_card(
+                        ui,
+                        "Global Chip Vault",
+                        "Organize reusable blueprints across projects",
+                        theme::ICON_EDIT,
+                        theme::COMP_SUBCHIP.egui(),
+                    ) {
                         clicked_manage = true;
                     }
+                    ui.add_space(14.0);
 
-                    ui.add_space(15.0);
-
-                    if menu_btn(ui, "Settings", theme::ICON_SETTINGS) {
-                        clicked_settings = true;
-                    }
-
-                    ui.add_space(15.0);
-
-                    if menu_btn(ui, "Credits", theme::ICON_INFO) {
-                        clicked_credits = true;
-                    }
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(card_w, 38.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            let spacing = ui.spacing().item_spacing.x;
+                            let half = (card_w - spacing) * 0.5;
+                            if ui
+                                .add_sized(
+                                    [half, 36.0],
+                                    egui::Button::new(format!(
+                                        "{}  Settings",
+                                        theme::ICON_SETTINGS
+                                    )),
+                                )
+                                .clicked()
+                            {
+                                clicked_settings = true;
+                            }
+                            if ui
+                                .add_sized(
+                                    [half, 36.0],
+                                    egui::Button::new(format!("{}  Credits", theme::ICON_INFO)),
+                                )
+                                .clicked()
+                            {
+                                clicked_credits = true;
+                            }
+                        },
+                    );
 
                     if clicked_new {
                         *self = Editor::new();

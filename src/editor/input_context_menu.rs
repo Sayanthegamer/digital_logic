@@ -1,5 +1,4 @@
 use super::Editor;
-use super::types::VisualComponent;
 use crate::editor::math::Vec2;
 
 impl Editor {
@@ -13,37 +12,58 @@ impl Editor {
         }
 
         if self.canvas.frame_input.right_released && self.canvas.right_drag_dist < 5.0 {
-            // Short right-click — check if over a component
-            for comp in &self.circuit.components {
-                if mouse_pos_world.x >= comp.pos.x
+            if self.canvas.spatial_grid.item_cells.len() != self.circuit.components.len()
+                || self.canvas.wire_spatial_grid.item_cells.len() != self.circuit.connections.len()
+            {
+                self.rebuild_comp_map();
+                self.rebuild_spatial_grid();
+            }
+
+            // Short right-click — check if over a component via spatial hash grid
+            let probe = crate::editor::math::Rect::new(
+                mouse_pos_world.x - 4.0,
+                mouse_pos_world.y - 4.0,
+                8.0,
+                8.0,
+            );
+            let comp_cands = self.canvas.spatial_grid.query_rect(probe);
+            for cid in comp_cands {
+                if let Some(comp) = self.get_component(cid)
+                    && mouse_pos_world.x >= comp.pos.x
                     && mouse_pos_world.x <= comp.pos.x + comp.width
                     && mouse_pos_world.y >= comp.pos.y
                     && mouse_pos_world.y <= comp.pos.y + comp.height
                 {
+                    let comp_id = comp.id;
                     let screen_pos = self.to_screen_space(mouse_pos_world);
                     self.ui.context_menu_pos = (screen_pos.x, screen_pos.y);
                     self.ui.context_menu_color = self
                         .circuit
                         .color_overrides
-                        .get_component_color(comp.id)
+                        .get_component_color(comp_id)
                         .map(|c| [c.r, c.g, c.b, c.a])
                         .unwrap_or([0.4, 0.45, 0.85, 1.0]);
                     self.ui.show_context_menu = Some(
-                        crate::editor::color_coding::ContextMenuTarget::Component(comp.id),
+                        crate::editor::color_coding::ContextMenuTarget::Component(comp_id),
                     );
                     return;
                 }
             }
 
-            // Check if over a wire
-            let comp_by_id: std::collections::HashMap<usize, &VisualComponent> =
-                self.circuit.components.iter().map(|c| (c.id, c)).collect();
-            for conn in &self.circuit.connections {
-                let (src_comp_opt, tgt_comp_opt) = (
-                    comp_by_id.get(&conn.src_comp_id),
-                    comp_by_id.get(&conn.tgt_comp_id),
-                );
-                if let (Some(&src), Some(&tgt)) = (src_comp_opt, tgt_comp_opt) {
+            // Check if over a wire via wire spatial hash grid
+            let tol = 10.0 / self.canvas.zoom.max(0.1);
+            let wire_probe = crate::editor::math::Rect::new(
+                mouse_pos_world.x - tol - 24.0,
+                mouse_pos_world.y - tol - 24.0,
+                (tol + 24.0) * 2.0,
+                (tol + 24.0) * 2.0,
+            );
+            let wire_cands = self.canvas.wire_spatial_grid.query_rect(wire_probe);
+            for conn in &wire_cands {
+                if let (Some(src), Some(tgt)) = (
+                    self.get_component(conn.src_comp_id),
+                    self.get_component(conn.tgt_comp_id),
+                ) {
                     let (src_pos, tgt_pos) = self.get_connection_ports(conn, src, tgt);
 
                     let offset = self.get_connection_routing_offset(conn);
