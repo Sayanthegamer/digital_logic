@@ -222,17 +222,22 @@ impl Editor {
         true
     }
 
+    pub(crate) fn io_capsule_width(label: &str) -> f32 {
+        (label.chars().count() as f32 * 7.5 + 52.0).clamp(70.0, 200.0)
+    }
+
     pub fn compile(&mut self) {
         self.rebuild_comp_map();
-        // Fix up sub-chip dimensions so existing projects get the new dynamic widths
+        // Fix up sub-chip and named IO dimensions so existing projects get clean non-overlapping geometry
         for i in 0..self.circuit.components.len() {
-            if matches!(
-                self.circuit.components[i].comp_type,
-                ComponentType::SubChip(_)
-            ) {
-                let (w, h) = self.get_component_dimensions(self.circuit.components[i].comp_type);
+            let ct = self.circuit.components[i].comp_type;
+            if matches!(ct, ComponentType::SubChip(_)) {
+                let (w, h) = self.get_component_dimensions(ct);
                 self.circuit.components[i].width = w;
                 self.circuit.components[i].height = h;
+            } else if matches!(ct, ComponentType::Input | ComponentType::Output) {
+                let w = Self::io_capsule_width(&self.circuit.components[i].label);
+                self.circuit.components[i].width = self.circuit.components[i].width.max(w);
             }
         }
 
@@ -1268,6 +1273,14 @@ impl Editor {
             wire_nudges: self.circuit.wire_nudges.clone(),
             wire_offsets: self.circuit.wire_offsets.clone(),
         });
+        self.canvas.stashed_main_history = Some((
+            std::mem::take(&mut self.history.undo_stack),
+            std::mem::take(&mut self.history.redo_stack),
+        ));
+        if self.canvas.stashed_main_chip_name.is_none() {
+            self.canvas.stashed_main_chip_name = Some(self.ui.chip_name_input.clone());
+        }
+        self.ui.chip_name_input = bp.name.clone();
 
         self.circuit.components.clear();
         self.circuit.connections.clear();
@@ -1339,11 +1352,12 @@ impl Editor {
                 .get(i)
                 .cloned()
                 .unwrap_or_else(|| "IN".to_string());
+            let w = Self::io_capsule_width(&label);
             self.circuit.components.push(VisualComponent {
                 id: vis_id,
                 comp_type: ComponentType::Input,
-                pos: Vec2::new(min_x - 150.0, input_y_start + i as f32 * spacing_y),
-                width: 70.0,
+                pos: Vec2::new(min_x - w - 90.0, input_y_start + i as f32 * spacing_y),
+                width: w,
                 height: 40.0,
                 label,
                 clock_period: None,
@@ -1365,11 +1379,12 @@ impl Editor {
                 .get(i)
                 .cloned()
                 .unwrap_or_else(|| "OUT".to_string());
+            let w = Self::io_capsule_width(&label);
             self.circuit.components.push(VisualComponent {
                 id: vis_id,
                 comp_type: ComponentType::Output,
                 pos: Vec2::new(max_x + 150.0, output_y_start + i as f32 * spacing_y),
-                width: 70.0,
+                width: w,
                 height: 40.0,
                 label,
                 clock_period: None,
@@ -1450,43 +1465,38 @@ impl Editor {
     }
 
     pub fn center_camera_on_inspection_view(&mut self) {
-        if let Some((bp, internal_components)) = self.get_inspected_blueprint_and_components() {
+        if let Some(cache) = self.build_inspection_cache() {
             let mut min_x = f32::MAX;
             let mut max_x = f32::MIN;
             let mut min_y = f32::MAX;
             let mut max_y = f32::MIN;
 
-            for comp in &internal_components {
-                let (w, h) = self.get_component_dimensions(comp.component_type);
-                min_x = min_x.min(comp.pos.0);
-                max_x = max_x.max(comp.pos.0 + w);
-                min_y = min_y.min(comp.pos.1);
-                max_y = max_y.max(comp.pos.1 + h);
+            for comp in &cache.internal_comps {
+                min_x = min_x.min(comp.pos.x);
+                max_x = max_x.max(comp.pos.x + comp.width);
+                min_y = min_y.min(comp.pos.y);
+                max_y = max_y.max(comp.pos.y + comp.height);
+            }
+            for &p in &cache.input_positions {
+                min_x = min_x.min(p.x - 40.0);
+                max_x = max_x.max(p.x);
+                min_y = min_y.min(p.y - 20.0);
+                max_y = max_y.max(p.y + 20.0);
+            }
+            for &p in &cache.output_positions {
+                min_x = min_x.min(p.x);
+                max_x = max_x.max(p.x + 40.0);
+                min_y = min_y.min(p.y - 20.0);
+                max_y = max_y.max(p.y + 20.0);
             }
             if min_x > max_x {
-                min_x = 200.0;
+                min_x = 100.0;
                 max_x = 600.0;
                 min_y = 100.0;
-                max_y = 100.0;
+                max_y = 300.0;
             }
-
-            let input_x = min_x - 150.0;
-            let output_x = max_x + 150.0;
-            let spacing_y = 60.0;
-            let center_y = (min_y + max_y) / 2.0;
-
-            let inputs_height = (bp.inputs.max(1) - 1) as f32 * spacing_y;
-            let outputs_height = (bp.outputs.max(1) - 1) as f32 * spacing_y;
-
-            let input_y_start = center_y - (inputs_height / 2.0);
-            let output_y_start = center_y - (outputs_height / 2.0);
-
-            let true_min_y = min_y.min(input_y_start).min(output_y_start);
-            let true_max_y = max_y
-                .max(input_y_start + inputs_height)
-                .max(output_y_start + outputs_height);
-
-            self.apply_camera_bounds(input_x, output_x, true_min_y, true_max_y);
+            *self.canvas.inspection_cache.borrow_mut() = Some(cache);
+            self.apply_camera_bounds(min_x, max_x, min_y, max_y);
         }
     }
 
@@ -1556,6 +1566,14 @@ impl Editor {
                 self.circuit.wire_offsets = stashed.wire_offsets;
             }
 
+            if let Some((u, r)) = self.canvas.stashed_main_history.take() {
+                self.history.undo_stack = u;
+                self.history.redo_stack = r;
+            }
+            if let Some(name) = self.canvas.stashed_main_chip_name.take() {
+                self.ui.chip_name_input = name;
+            }
+
             self.canvas.editing_target = EditingTarget::MainCanvas;
             self.engine.compiled_components.clear();
             self.compile();
@@ -1573,6 +1591,14 @@ impl Editor {
                 self.canvas.zoom = stashed.zoom;
                 self.circuit.wire_nudges = stashed.wire_nudges;
                 self.circuit.wire_offsets = stashed.wire_offsets;
+            }
+
+            if let Some((u, r)) = self.canvas.stashed_main_history.take() {
+                self.history.undo_stack = u;
+                self.history.redo_stack = r;
+            }
+            if let Some(name) = self.canvas.stashed_main_chip_name.take() {
+                self.ui.chip_name_input = name;
             }
 
             self.canvas.editing_target = EditingTarget::MainCanvas;

@@ -739,10 +739,12 @@ impl Editor {
                                         }
 
                                         for ann in &self.circuit.annotations {
-                                            min_x = min_x.min(ann.pos.x);
-                                            min_y = min_y.min(ann.pos.y);
-                                            max_x = max_x.max(ann.pos.x + 150.0);
-                                            max_y = max_y.max(ann.pos.y + 20.0);
+                                            let (aw, ah) = self.measure_text_dims(&ann.text, 11.5);
+                                            min_x = min_x.min(ann.pos.x - 10.0);
+                                            min_y = min_y.min(ann.pos.y - 12.0);
+                                            max_x =
+                                                max_x.max(ann.pos.x + aw.clamp(80.0, 440.0) + 20.0);
+                                            max_y = max_y.max(ann.pos.y + ah + 12.0);
                                         }
 
                                         let padding = 100.0;

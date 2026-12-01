@@ -272,6 +272,10 @@ impl Editor {
                     && let Some(c) = self.get_component_mut(sel_id)
                 {
                     c.label = l.clone();
+                    if matches!(c.comp_type, ComponentType::Input | ComponentType::Output) {
+                        c.width = crate::editor::Editor::io_capsule_width(&c.label);
+                        size_changed = true;
+                    }
                 }
                 if let Some(p) = new_period {
                     if let Some(c) = self.get_component_mut(sel_id) {

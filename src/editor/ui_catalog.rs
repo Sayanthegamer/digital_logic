@@ -15,6 +15,7 @@ enum ToolGlyph {
     Input,
     Output,
     SevenSeg,
+    TextNote,
     Chip,
 }
 
@@ -126,6 +127,23 @@ fn paint_tool_glyph(
                 egui::StrokeKind::Middle,
             );
             painter.line_segment([egui::pos2(cx - 3.0, cy), egui::pos2(cx + 3.0, cy)], stroke);
+        }
+        ToolGlyph::TextNote => {
+            painter.rect_stroke(rect.shrink(3.0), 2.0, stroke, egui::StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    egui::pos2(rect.left() + 6.0, cy - 2.5),
+                    egui::pos2(rect.right() - 6.0, cy - 2.5),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(rect.left() + 6.0, cy + 2.0),
+                    egui::pos2(rect.right() - 8.0, cy + 2.0),
+                ],
+                stroke,
+            );
         }
         ToolGlyph::Chip => {
             painter.rect_stroke(rect.shrink(2.5), 2.5, stroke, egui::StrokeKind::Middle);
@@ -338,6 +356,19 @@ impl Editor {
                         {
                             place(self, ct);
                         }
+                    }
+                    if (search.is_empty() || "text note annotation comment".contains(&search))
+                        && draw_tool_card(
+                            ui,
+                            self.canvas.selected_tool
+                                == Some(super::types::ActiveTool::PlaceAnnotation),
+                            "Text Note",
+                            ToolGlyph::TextNote,
+                            theme::ACCENT_PRIMARY.egui(),
+                        )
+                        .clicked()
+                    {
+                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceAnnotation);
                     }
                 });
             });

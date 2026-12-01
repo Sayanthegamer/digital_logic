@@ -5,6 +5,13 @@ use crate::engine::ComponentType;
 #[cfg(target_os = "android")]
 use super::persistence::{get_android_external_files_dir, get_android_internal_files_dir};
 
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 fn draw_seg(svg_str: &mut String, x1: f32, y1: f32, x2: f32, y2: f32, active: bool, thick: f32) {
     let seg_color = if active {
         theme::COMP_SEVENSEG.to_hex()
@@ -19,7 +26,7 @@ fn draw_seg(svg_str: &mut String, x1: f32, y1: f32, x2: f32, y2: f32, active: bo
 }
 
 impl Editor {
-    pub(crate) fn export_svg_to_path<P: AsRef<std::path::Path>>(
+    pub fn export_svg_to_path<P: AsRef<std::path::Path>>(
         &self,
         path: P,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -70,17 +77,20 @@ impl Editor {
             r#"  <style>
     rect.bg {{ fill: {}; }}
     rect.component {{ fill: {}; stroke: {}; stroke-width: 1.5px; rx: 6px; }}
+    path.gate-shape {{ fill: {}; stroke-width: 1.8px; stroke-linejoin: round; }}
+    line.pin-lead {{ stroke-width: 1.8px; stroke-linecap: round; }}
     circle.port {{ fill: {}; }}
     path.wire {{ fill: none; stroke-linecap: round; stroke-linejoin: round; }}
-    text {{ font-family: 'Inter', 'Segoe UI', sans-serif; font-size: 13px; fill: {}; font-weight: 500; }}
-    text.port-label {{ font-size: 10px; fill: {}; }}
-    text.annotation {{ font-size: 15px; fill: {}; }}
+    text {{ font-family: 'Inter', 'Segoe UI', sans-serif; font-size: 12px; fill: {}; font-weight: 500; }}
+    text.port-label {{ font-size: 9.5px; fill: {}; }}
+    text.annotation {{ font-size: 11.5px; fill: {}; }}
   </style>
   <rect class="bg" width="100%" height="100%"/>
 "#,
             theme::BG_CANVAS.to_hex(),
             theme::BG_PANEL.to_hex(),
             theme::BORDER.to_hex(),
+            theme::BG_SURFACE.to_hex(),
             theme::ACCENT_GENERIC.to_hex(),
             theme::TEXT_PRIMARY.to_hex(),
             theme::TEXT_SECONDARY.to_hex(),
@@ -146,24 +156,6 @@ impl Editor {
             let cx = comp.pos.x - min_x;
             let cy = comp.pos.y - min_y;
 
-            // Box shadow
-            svg.push_str(&format!(
-                r#"  <rect x="{}" y="{}" width="{}" height="{}" fill="rgba(0,0,0,0.25)" rx="6" />
-"#,
-                cx + 3.0,
-                cy + 3.0,
-                comp.width,
-                comp.height
-            ));
-
-            // Component body
-            svg.push_str(&format!(
-                r#"  <rect class="component" x="{}" y="{}" width="{}" height="{}" />
-"#,
-                cx, cy, comp.width, comp.height
-            ));
-
-            // Accent stripe
             let accent_color = if let Some(c) =
                 self.circuit.color_overrides.get_component_color(comp.id)
             {
@@ -193,52 +185,155 @@ impl Editor {
                 theme_color.to_hex()
             };
 
-            let stripe_height = 4.0;
-            // Draw top accent bar as a path with top-left/top-right rounded corners matching border radius
-            svg.push_str(&format!(
-                r#"  <path d="M {cx} {cy_stripe} a 6 6 0 0 1 6 -6 h {w_accent} a 6 6 0 0 1 6 6 v 2 h -{w_full} z" fill="{color}" />
-"#,
-                cx = cx,
-                cy_stripe = cy + stripe_height,
-                w_accent = comp.width - 12.0,
-                w_full = comp.width,
-                color = accent_color
-            ));
+            let (inputs_count, outputs_count) =
+                self.get_component_ports_count_with_width(comp.comp_type, Some(comp.bus_width()));
 
-            // Component label
-            if comp.comp_type != ComponentType::SevenSegment {
+            match comp.comp_type {
+                ComponentType::Nand => {
+                    let bubble_r = (4.2_f32).min(comp.width * 0.10).max(2.0);
+                    let body_w = (comp.width - bubble_r * 2.1).max(comp.width * 0.72);
+                    let mid_x = cx + body_w * 0.48;
+                    let right_x = cx + body_w;
+                    let rx = (right_x - mid_x).max(4.0);
+                    let ry = comp.height * 0.5;
+                    let mid_y = cy + ry;
+                    svg.push_str(&format!(
+                        r#"  <g class="component">
+  <path class="gate-shape" d="M {cx} {cy} L {mid_x} {cy} A {rx} {ry} 0 0 1 {mid_x} {bot} L {cx} {bot} Z" stroke="{accent_color}" />
+  <circle class="gate-shape" cx="{bx}" cy="{mid_y}" r="{bubble_r}" stroke="{accent_color}" fill="{bg}" />
+  </g>
+"#,
+                        bot = cy + comp.height,
+                        bx = right_x + bubble_r * 0.9,
+                        bg = theme::BG_SURFACE.to_hex(),
+                    ));
+                }
+                ComponentType::TriStateBuffer => {
+                    let bubble_r = (3.5_f32).min(comp.width * 0.08);
+                    let right_x = cx + comp.width - bubble_r;
+                    let mid_y = cy + comp.height * 0.5;
+                    svg.push_str(&format!(
+                        r#"  <g class="component">
+  <path class="gate-shape" d="M {cx} {cy} L {right_x} {mid_y} L {cx} {bot} Z" stroke="{accent_color}" />
+  </g>
+"#,
+                        bot = cy + comp.height,
+                    ));
+                }
+                ComponentType::SubChip(_) => {
+                    let lead = crate::editor::types::SUBCHIP_PIN_LEAD;
+                    let bx = cx + lead;
+                    let bw = (comp.width - lead * 2.0).max(20.0);
+                    let hdr_h = crate::editor::types::SUBCHIP_HEADER_H.min(comp.height * 0.42);
+                    // Chassis + header band
+                    svg.push_str(&format!(
+                        r#"  <rect class="component" x="{bx}" y="{cy}" width="{bw}" height="{h}" stroke="{accent_color}" />
+  <rect class="subchip-header" x="{hx}" y="{hy}" width="{hw}" height="{hdr_h}" rx="4" fill="{accent_color}" fill-opacity="0.22" />
+  <line x1="{hx}" y1="{div_y}" x2="{hx_end}" y2="{div_y}" stroke="{accent_color}" stroke-opacity="0.35" stroke-width="1" />
+  <text x="{tx}" y="{ty}" text-anchor="middle">{lbl}</text>
+"#,
+                        h = comp.height,
+                        hx = bx + 1.0,
+                        hy = cy + 1.0,
+                        hw = (bw - 2.0).max(1.0),
+                        div_y = cy + hdr_h,
+                        hx_end = bx + bw - 1.0,
+                        tx = bx + bw * 0.5,
+                        ty = cy + hdr_h * 0.52 + 4.0,
+                        lbl = escape_xml(&comp.label),
+                    ));
+                }
+                _ => {
+                    svg.push_str(&format!(
+                        r#"  <rect x="{}" y="{}" width="{}" height="{}" fill="rgba(0,0,0,0.25)" rx="6" />
+  <rect class="component" x="{}" y="{}" width="{}" height="{}" />
+"#,
+                        cx + 3.0,
+                        cy + 3.0,
+                        comp.width,
+                        comp.height,
+                        cx,
+                        cy,
+                        comp.width,
+                        comp.height
+                    ));
+                    let stripe_height = 4.0;
+                    svg.push_str(&format!(
+                        r#"  <path d="M {cx} {cy_stripe} a 6 6 0 0 1 6 -6 h {w_accent} a 6 6 0 0 1 6 6 v 2 h -{w_full} z" fill="{color}" />
+"#,
+                        cx = cx,
+                        cy_stripe = cy + stripe_height,
+                        w_accent = comp.width - 12.0,
+                        w_full = comp.width,
+                        color = accent_color
+                    ));
+                }
+            }
+
+            // Component label for non-SubChip / non-SevenSeg
+            if !matches!(
+                comp.comp_type,
+                ComponentType::SevenSegment | ComponentType::SubChip(_)
+            ) {
                 let lx = cx + comp.width / 2.0;
                 let ly = cy + comp.height / 2.0 + 4.0;
+                let label_text = escape_xml(&comp.label);
                 svg.push_str(&format!(
                     r#"  <text x="{}" y="{}" text-anchor="middle">{}</text>
 "#,
-                    lx, ly, comp.label
+                    lx, ly, label_text
                 ));
             }
 
-            // Port circles
-            let (inputs_count, outputs_count) =
-                self.get_component_ports_count_with_width(comp.comp_type, Some(comp.bus_width()));
+            // Port circles & SubChip metallic pin leads
+            let is_subchip = matches!(comp.comp_type, ComponentType::SubChip(_));
+            let body_left = cx
+                + if is_subchip {
+                    crate::editor::types::SUBCHIP_PIN_LEAD
+                } else {
+                    0.0
+                };
+            let body_right = cx + comp.width
+                - if is_subchip {
+                    crate::editor::types::SUBCHIP_PIN_LEAD
+                } else {
+                    0.0
+                };
+
             for i in 0..inputs_count {
                 let p = comp.input_port_pos(i, inputs_count);
-                svg.push_str(&format!(
-                    r#"  <circle class="port" cx="{}" cy="{}" r="4" />
+                let px = p.x - min_x;
+                let py = p.y - min_y;
+                if is_subchip {
+                    svg.push_str(&format!(
+                        r#"  <line class="pin-lead" x1="{px}" y1="{py}" x2="{body_left}" y2="{py}" stroke="{}" />
 "#,
-                    p.x - min_x,
-                    p.y - min_y
+                        theme::BORDER.to_hex(),
+                    ));
+                }
+                svg.push_str(&format!(
+                    r#"  <circle class="port" cx="{px}" cy="{py}" r="4" />
+"#
                 ));
             }
             for o in 0..outputs_count {
                 let p = comp.output_port_pos(o, outputs_count);
-                svg.push_str(&format!(
-                    r#"  <circle class="port" cx="{}" cy="{}" r="4" />
+                let px = p.x - min_x;
+                let py = p.y - min_y;
+                if is_subchip {
+                    svg.push_str(&format!(
+                        r#"  <line class="pin-lead" x1="{body_right}" y1="{py}" x2="{px}" y2="{py}" stroke="{}" />
 "#,
-                    p.x - min_x,
-                    p.y - min_y
+                        theme::BORDER.to_hex(),
+                    ));
+                }
+                svg.push_str(&format!(
+                    r#"  <circle class="port" cx="{px}" cy="{py}" r="4" />
+"#
                 ));
             }
 
-            // Custom SubChip Port Names
+            // Custom SubChip Port Names inside inset IC chassis
             if let ComponentType::SubChip(idx) = comp.comp_type
                 && let Some(bp) = self.engine.library.get(idx)
             {
@@ -252,9 +347,9 @@ impl Editor {
                     svg.push_str(&format!(
                         r#"  <text class="port-label" x="{}" y="{}">{}</text>
 "#,
-                        p.x - min_x + 6.0,
+                        body_left + 5.0,
                         p.y - min_y + 3.0,
-                        name
+                        escape_xml(&name)
                     ));
                 }
                 for o in 0..outputs_count {
@@ -267,9 +362,9 @@ impl Editor {
                     svg.push_str(&format!(
                         r#"  <text class="port-label" x="{}" y="{}" text-anchor="end">{}</text>
 "#,
-                        p.x - min_x - 6.0,
+                        body_right - 5.0,
                         p.y - min_y + 3.0,
-                        name
+                        escape_xml(&name)
                     ));
                 }
             }
@@ -368,15 +463,36 @@ impl Editor {
             }
         }
 
-        // 4. Draw Annotations
+        // 4. Draw Multi-line Wrapped Annotations as Comment Cards
         for ann in &self.circuit.annotations {
             let ax = ann.pos.x - min_x;
             let ay = ann.pos.y - min_y;
+            let (raw_w, raw_h) = self.measure_text_dims(&ann.text, 11.5);
+            let card_w = (raw_w.clamp(80.0, 440.0)) + 20.0;
+            let card_h = raw_h + 12.0;
             svg.push_str(&format!(
-                r#"  <text class="annotation" x="{}" y="{}">{}</text>
+                r#"  <rect x="{rx}" y="{ry}" width="{card_w}" height="{card_h}" rx="4" fill="{bg}" fill-opacity="0.76" stroke="{border}" stroke-width="1" />
+  <rect x="{bx}" y="{by}" width="2.5" height="{bh}" fill="{accent}" />
+  <text class="annotation" x="{ax}" y="{ay}">
 "#,
-                ax, ay, ann.text
+                rx = ax - 10.0,
+                ry = ay - 12.0,
+                bx = ax - 9.0,
+                by = ay - 10.0,
+                bh = (card_h - 4.0).max(2.0),
+                bg = theme::BG_PANEL.to_hex(),
+                border = theme::BORDER_SUBTLE.to_hex(),
+                accent = theme::SIGNAL_HIGH.to_hex(),
             ));
+            for (li, line) in ann.text.split('\n').enumerate() {
+                let dy = if li == 0 { "0" } else { "1.32em" };
+                svg.push_str(&format!(
+                    r#"    <tspan x="{ax}" dy="{dy}">{}</tspan>
+"#,
+                    escape_xml(line)
+                ));
+            }
+            svg.push_str("  </text>\n");
         }
 
         svg.push_str("</svg>\n");

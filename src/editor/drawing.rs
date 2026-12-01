@@ -976,30 +976,61 @@ impl Editor {
                 ComponentType::SevenSegment | ComponentType::SubChip(_)
             ) && self.canvas.zoom >= 0.35
             {
-                let font_size = 12.0 * self.canvas.zoom;
+                let font_size = (11.5 * self.canvas.zoom).max(6.0);
 
-                let (label_x, label_text) = match comp.comp_type {
-                    ComponentType::Input => (
-                        cx + 6.0 * self.canvas.zoom,
-                        format!(
+                match comp.comp_type {
+                    ComponentType::Input => {
+                        let txt = format!(
                             "{} [{}]",
                             comp.label,
                             if is_input_active { "1" } else { "0" }
-                        ),
-                    ),
-                    ComponentType::Output => (
-                        cx - 6.0 * self.canvas.zoom,
-                        format!(
+                        );
+                        draw_text_left_center(
+                            painter,
+                            &txt,
+                            screen_pos.x + 22.0 * self.canvas.zoom,
+                            cy,
+                            font_size,
+                            theme::TEXT_PRIMARY.mq(),
+                        );
+                    }
+                    ComponentType::Output => {
+                        let txt = format!(
                             "{} [{}]",
                             comp.label,
                             if is_input_active { "1" } else { "0" }
-                        ),
-                    ),
-                    ComponentType::Clock => (cx + 7.0 * self.canvas.zoom, comp.label.clone()),
-                    ComponentType::Nand => (cx - 4.0 * self.canvas.zoom, "&".to_string()),
+                        );
+                        draw_text_right_center(
+                            painter,
+                            &txt,
+                            screen_pos.x + comp_width - 23.0 * self.canvas.zoom,
+                            cy,
+                            font_size,
+                            theme::TEXT_PRIMARY.mq(),
+                        );
+                    }
+                    ComponentType::Clock => {
+                        draw_text_centered(
+                            painter,
+                            &comp.label,
+                            cx + 7.0 * self.canvas.zoom,
+                            cy,
+                            font_size,
+                            theme::TEXT_PRIMARY.mq(),
+                        );
+                    }
+                    ComponentType::Nand => {
+                        draw_text_centered(
+                            painter,
+                            "&",
+                            cx - 4.0 * self.canvas.zoom,
+                            cy,
+                            font_size,
+                            theme::TEXT_PRIMARY.mq(),
+                        );
+                    }
                     ComponentType::BusJoiner | ComponentType::BusSplitter => {
                         let bw = comp.bus_width();
-                        // Compute live hex readout across bus bits
                         let mut val = 0u64;
                         for b in 0..bw.min(64) {
                             let bit_high = if comp.comp_type == ComponentType::BusJoiner {
@@ -1016,19 +1047,26 @@ impl Editor {
                             }
                         }
                         let hex_digits = bw.div_ceil(4).max(1);
-                        (cx, format!("0x{:0width$X}", val, width = hex_digits))
+                        draw_text_centered(
+                            painter,
+                            &format!("0x{:0width$X}", val, width = hex_digits),
+                            cx,
+                            cy,
+                            font_size,
+                            theme::TEXT_PRIMARY.mq(),
+                        );
                     }
-                    _ => (cx, comp.label.clone()),
-                };
-
-                draw_text_centered(
-                    painter,
-                    &label_text,
-                    label_x,
-                    cy,
-                    font_size,
-                    theme::TEXT_PRIMARY.mq(),
-                );
+                    _ => {
+                        draw_text_centered(
+                            painter,
+                            &comp.label,
+                            cx,
+                            cy,
+                            font_size,
+                            theme::TEXT_PRIMARY.mq(),
+                        );
+                    }
+                }
             }
 
             if self.canvas.zoom < 0.25 {
@@ -1407,6 +1445,45 @@ impl Editor {
                     theme::ACCENT_ACTIVE.mq(),
                 );
             }
+        }
+
+        // Bottom-left compact viewport status HUD pill (editor mode only)
+        let (vx, vy, vw, vh) = self.ui.canvas_viewport.unwrap_or((0.0, 0.0, sw, sh));
+        if self.ui.mode == crate::editor::state::AppMode::Editor && vw >= 420.0 && vh >= 240.0 {
+            let status_txt = format!(
+                "{}%  •  snap 20px  •  {} blocks",
+                (self.canvas.zoom * 100.0).round() as i32,
+                self.circuit.components.len()
+            );
+            let pill_w = (status_txt.chars().count() as f32 * 6.4) + 20.0;
+            let px = vx + 14.0;
+            let py = vy + vh - 34.0;
+            draw_rounded_rect(
+                painter,
+                px,
+                py,
+                pill_w,
+                22.0,
+                5.0,
+                theme::BG_PANEL.mq_with_alpha(0.84),
+            );
+            draw_rounded_rect_lines(
+                painter,
+                px,
+                py,
+                pill_w,
+                22.0,
+                5.0,
+                1.0,
+                theme::BORDER_SUBTLE.mq_with_alpha(0.75),
+            );
+            painter.text(
+                egui::pos2(px + 10.0, py + 11.0),
+                egui::Align2::LEFT_CENTER,
+                status_txt,
+                egui::FontId::monospace(10.5),
+                theme::TEXT_SECONDARY.egui(),
+            );
         }
     }
 

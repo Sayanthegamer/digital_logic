@@ -490,6 +490,8 @@ pub struct CanvasState {
     // Sub-chip editing state
     pub editing_target: EditingTarget,
     pub stashed_main_canvas: Option<CanvasSnapshot>,
+    pub stashed_main_history: Option<(VecDeque<UndoCommand>, VecDeque<UndoCommand>)>,
+    pub stashed_main_chip_name: Option<String>,
 
     // Right-click context menu detection
     pub right_drag_dist: f32,
@@ -600,6 +602,8 @@ impl Default for CanvasState {
             inspection_cache: std::cell::RefCell::new(None),
             editing_target: EditingTarget::MainCanvas,
             stashed_main_canvas: None,
+            stashed_main_history: None,
+            stashed_main_chip_name: None,
             right_drag_dist: 0.0,
             alignment_guides: Vec::new(),
             topology_epoch: 1,
