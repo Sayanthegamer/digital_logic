@@ -28,8 +28,10 @@ pub fn apply_editor_style(ctx: &egui::Context) {
 
 pub fn setup_egui_context(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+    // NOTE: assets/Inter-Regular.ttf contains Hack Regular (fixed-width). Keep it in
+    // FontFamily::Monospace so proportional UI headings/annotations use egui's clean sans font.
     fonts.font_data.insert(
-        "inter_regular".to_owned(),
+        "hack_mono".to_owned(),
         egui::FontData::from_static(include_bytes!("../../assets/Inter-Regular.ttf")).into(),
     );
     fonts.font_data.insert(
@@ -38,10 +40,10 @@ pub fn setup_egui_context(ctx: &egui::Context) {
             .into(),
     );
     if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        prop.insert(0, "inter_regular".to_owned());
-        prop.insert(1, "material_icons".to_owned());
+        prop.push("material_icons".to_owned());
     }
     if let Some(mono) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+        mono.insert(0, "hack_mono".to_owned());
         mono.push("material_icons".to_owned());
     }
     ctx.set_fonts(fonts);
@@ -100,47 +102,6 @@ impl Editor {
                         ui.label(err);
                     });
                 });
-            }
-
-            // Edit Blueprint Panel
-            if let crate::editor::state::EditingTarget::LibraryChip(bp_idx) =
-                self.canvas.editing_target
-            {
-                let mut requested_repack = false;
-                let mut requested_cancel = false;
-                egui::TopBottomPanel::top("editing_chip_panel").show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        let bp_name = self
-                            .engine
-                            .library
-                            .get(bp_idx)
-                            .map(|bp| bp.name.clone())
-                            .unwrap_or_default();
-                        ui.colored_label(
-                            egui::Color32::from_rgb(100, 255, 100),
-                            format!("✏️ Editing Blueprint: {}", bp_name),
-                        );
-                        ui.add_space(20.0);
-                        if ui
-                            .button(format!("{} Save Changes & Return", theme::ICON_SAVE))
-                            .clicked()
-                        {
-                            requested_repack = true;
-                        }
-                        if ui
-                            .button(format!("{} Cancel Changes & Return", theme::ICON_CLOSE))
-                            .clicked()
-                        {
-                            requested_cancel = true;
-                        }
-                    });
-                });
-
-                if requested_repack {
-                    self.save_and_repack_blueprint();
-                } else if requested_cancel {
-                    self.cancel_and_return();
-                }
             }
 
             if is_mobile {
@@ -809,6 +770,12 @@ impl Editor {
                                 egui::Slider::new(&mut self.engine.ticks_per_frame, 1..=500)
                                     .show_value(false),
                             );
+                            ui.label(
+                                egui::RichText::new(format!("{}t/f", self.engine.ticks_per_frame))
+                                    .monospace()
+                                    .small()
+                                    .color(theme::TEXT_SECONDARY.egui()),
+                            );
 
                             ui.separator();
                             if ui
@@ -890,11 +857,19 @@ impl Editor {
                 });
             });
 
-        // Optional Document Tabs & Inspection Breadcrumbs Strip
-        if self.canvas.open_tabs.len() > 1 || !self.canvas.inspection_path.is_empty() {
+        // Optional Document Tabs, Blueprint Actions & Inspection Breadcrumbs Strip
+        if self.canvas.open_tabs.len() > 1
+            || !self.canvas.inspection_path.is_empty()
+            || matches!(
+                self.canvas.editing_target,
+                crate::editor::state::EditingTarget::LibraryChip(_)
+            )
+        {
             let mut switch_target = None;
             let mut close_tab_idx = None;
             let mut jump_depth = None;
+            let mut requested_repack = false;
+            let mut requested_cancel = false;
             egui::TopBottomPanel::top("workspace_tabs_panel")
                 .frame(panel_frame.inner_margin(egui::Margin::symmetric(10, 4)))
                 .show(ctx, |ui| {
@@ -928,6 +903,22 @@ impl Editor {
                             }
                         }
 
+                        if matches!(
+                            self.canvas.editing_target,
+                            crate::editor::state::EditingTarget::LibraryChip(_)
+                        ) {
+                            ui.separator();
+                            if ui
+                                .button(format!("{} Save & Return", theme::ICON_SAVE))
+                                .clicked()
+                            {
+                                requested_repack = true;
+                            }
+                            if ui.button(format!("{} Cancel", theme::ICON_CLOSE)).clicked() {
+                                requested_cancel = true;
+                            }
+                        }
+
                         if !self.canvas.inspection_path.is_empty() {
                             ui.separator();
                             if ui.button("Root").clicked() {
@@ -947,13 +938,15 @@ impl Editor {
                         }
                     });
                 });
-            if let Some(d) = jump_depth {
+            if requested_repack {
+                self.save_and_repack_blueprint();
+            } else if requested_cancel {
+                self.cancel_and_return();
+            } else if let Some(d) = jump_depth {
                 self.jump_to_inspection_depth(d);
-            }
-            if let Some(t) = switch_target {
+            } else if let Some(t) = switch_target {
                 self.switch_to_tab(t);
-            }
-            if let Some(idx) = close_tab_idx {
+            } else if let Some(idx) = close_tab_idx {
                 self.close_blueprint_tab(idx);
             }
         }

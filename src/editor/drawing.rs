@@ -15,6 +15,144 @@ pub(crate) fn get_seg_color(active: bool) -> Color {
     }
 }
 
+/// Shared PCB/IC chassis painter for `SubChip` blocks across Main Canvas and Look Inside.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_subchip_chassis(
+    painter: &egui::Painter,
+    screen_pos: Vec2,
+    comp_width: f32,
+    comp_height: f32,
+    zoom: f32,
+    accent_color: Color,
+    label: &str,
+    inputs_count: usize,
+    outputs_count: usize,
+) {
+    let lead = crate::editor::types::SUBCHIP_PIN_LEAD * zoom;
+    let body_x = screen_pos.x + lead;
+    let body_w = (comp_width - lead * 2.0).max(20.0);
+    let corner_radius = (5.0 * zoom).clamp(2.0, 8.0);
+    let header_h = (crate::editor::types::SUBCHIP_HEADER_H * zoom).min(comp_height * 0.42);
+    let cx = body_x + body_w * 0.5;
+
+    // Silicon body
+    draw_rounded_rect(
+        painter,
+        body_x,
+        screen_pos.y,
+        body_w,
+        comp_height,
+        corner_radius,
+        theme::BG_PANEL.mq(),
+    );
+
+    // Header band fill + subtle bottom hairline divider
+    draw_rounded_rect(
+        painter,
+        body_x + 1.0,
+        screen_pos.y + 1.0,
+        (body_w - 2.0).max(1.0),
+        header_h,
+        (corner_radius * 0.8).max(1.0),
+        Color::new(accent_color.r, accent_color.g, accent_color.b, 0.22),
+    );
+    draw_line_seg(
+        painter,
+        body_x + 2.0,
+        screen_pos.y + header_h,
+        body_x + body_w - 2.0,
+        screen_pos.y + header_h,
+        1.0,
+        Color::new(accent_color.r, accent_color.g, accent_color.b, 0.35),
+    );
+
+    // Classic top IC DIP alignment notch
+    if zoom >= 0.4 {
+        draw_circle_filled(
+            painter,
+            cx,
+            screen_pos.y + 2.0 * zoom,
+            (3.8 * zoom).min(body_w * 0.08),
+            theme::BG_CANVAS.mq(),
+        );
+    }
+
+    // Outer chassis outline
+    draw_rounded_rect_lines(
+        painter,
+        body_x,
+        screen_pos.y,
+        body_w,
+        comp_height,
+        corner_radius,
+        (1.8 * zoom).max(1.0),
+        accent_color,
+    );
+
+    // Header title + compact IO count pill
+    if zoom >= 0.35 {
+        let title_size = (11.5 * zoom).clamp(7.0, 22.0);
+        let badge = format!("{inputs_count}·{outputs_count}");
+        let badge_w = if body_w >= 115.0 * zoom {
+            (badge.len() as f32) * (9.5 * zoom) * 0.58 + 10.0 * zoom
+        } else {
+            0.0
+        };
+        if badge_w > 0.0 {
+            draw_text_left_center(
+                painter,
+                label,
+                body_x + 8.0 * zoom,
+                screen_pos.y + header_h * 0.52,
+                title_size,
+                theme::TEXT_PRIMARY.mq(),
+            );
+            painter.text(
+                egui::pos2(body_x + body_w - 7.0 * zoom, screen_pos.y + header_h * 0.52),
+                egui::Align2::RIGHT_CENTER,
+                badge,
+                egui::FontId::monospace((9.5 * zoom).max(6.5)),
+                theme::TEXT_SECONDARY.egui_with_alpha(0.75),
+            );
+        } else {
+            draw_text_centered(
+                painter,
+                label,
+                cx,
+                screen_pos.y + header_h * 0.52,
+                title_size,
+                theme::TEXT_PRIMARY.mq(),
+            );
+        }
+    }
+}
+
+/// Draw metallic external IC pin lead connecting terminal pad to inset IC chassis edge.
+#[inline]
+pub(crate) fn render_subchip_pin_lead(
+    painter: &egui::Painter,
+    port_x: f32,
+    port_y: f32,
+    body_edge_x: f32,
+    zoom: f32,
+    raw_state: u8,
+) {
+    let lead_col = if raw_state == 0b00 {
+        theme::BORDER.mq()
+    } else {
+        theme::signal_color_for_state(raw_state).mq()
+    };
+    draw_line_seg(
+        painter,
+        port_x,
+        port_y,
+        body_edge_x,
+        port_y,
+        (1.8 * zoom).max(1.0),
+        lead_col,
+    );
+}
+
 impl Editor {
     pub fn is_bus_connection(&self, conn: &VisualConnection) -> bool {
         let src_comp = self.get_component(conn.src_comp_id);
@@ -187,6 +325,103 @@ impl Editor {
         let drawn_count = self.canvas.render_cache.borrow().visible_comp_ids.len();
         self.ui.drawn_components = drawn_count;
 
+        // 1.0 Draw Wrapped Schematic Comment Cards (cached galleys per annotation/zoom)
+        if !self.circuit.annotations.is_empty() && self.canvas.zoom >= 0.25 {
+            use std::hash::{Hash, Hasher};
+            let zoom_q = (self.canvas.zoom * 100.0).round() as u32;
+            let target_font_size = (11.5 * self.canvas.zoom).clamp(7.5, 28.0);
+            let wrap_w = (440.0 * self.canvas.zoom).max(90.0);
+            let pad_x = 10.0 * self.canvas.zoom;
+            let pad_y = 6.0 * self.canvas.zoom;
+            let mut cache_mut = self.canvas.render_cache.borrow_mut();
+
+            for (idx, ann) in self.circuit.annotations.iter().enumerate() {
+                let screen_pos = self.to_screen_space(ann.pos);
+                let top_left = egui::pos2(screen_pos.x, screen_pos.y - 10.0 * self.canvas.zoom);
+                let is_selected = self.canvas.selected_annotation_idx == Some(idx);
+
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                ann.text.hash(&mut hasher);
+                is_selected.hash(&mut hasher);
+                let text_hash = hasher.finish();
+
+                let needs_galley = match cache_mut.annotation_galleys.get(&idx) {
+                    Some((h, zq, _)) => *h != text_hash || *zq != zoom_q,
+                    None => true,
+                };
+                if needs_galley {
+                    let text_col = if is_selected {
+                        theme::ACCENT_PRIMARY.egui()
+                    } else {
+                        theme::TEXT_SECONDARY.egui_with_alpha(0.92)
+                    };
+                    let galley = painter.layout(
+                        ann.text.clone(),
+                        egui::FontId::proportional(target_font_size),
+                        text_col,
+                        wrap_w,
+                    );
+                    cache_mut
+                        .annotation_galleys
+                        .insert(idx, (text_hash, zoom_q, galley));
+                }
+
+                if let Some((_, _, galley)) = cache_mut.annotation_galleys.get(&idx) {
+                    let gsize = galley.size();
+                    let card_x = top_left.x - pad_x;
+                    let card_y = top_left.y - pad_y;
+                    let card_w = gsize.x + pad_x * 2.0;
+                    let card_h = gsize.y + pad_y * 2.0;
+
+                    if card_x + card_w < 0.0 || card_x > sw || card_y + card_h < 0.0 || card_y > sh
+                    {
+                        continue;
+                    }
+
+                    let r = 4.0 * self.canvas.zoom;
+                    draw_rounded_rect(
+                        painter,
+                        card_x,
+                        card_y,
+                        card_w,
+                        card_h,
+                        r,
+                        theme::BG_PANEL.mq_with_alpha(0.76),
+                    );
+                    draw_rounded_rect_lines(
+                        painter,
+                        card_x,
+                        card_y,
+                        card_w,
+                        card_h,
+                        r,
+                        if is_selected { 1.5 } else { 1.0 },
+                        if is_selected {
+                            theme::ACCENT_PRIMARY.mq_with_alpha(0.85)
+                        } else {
+                            theme::BORDER_SUBTLE.mq_with_alpha(0.75)
+                        },
+                    );
+                    // Left schematic note accent bar
+                    let bar_w = (2.5 * self.canvas.zoom).max(1.5);
+                    draw_rect(
+                        painter,
+                        card_x + 1.0,
+                        card_y + 2.0,
+                        bar_w,
+                        (card_h - 4.0).max(2.0),
+                        if is_selected {
+                            theme::ACCENT_PRIMARY.mq()
+                        } else {
+                            theme::SIGNAL_HIGH.mq_with_alpha(0.45)
+                        },
+                    );
+
+                    painter.galley(top_left, galley.clone(), theme::TEXT_SECONDARY.egui());
+                }
+            }
+        }
+
         let cache = self.canvas.render_cache.borrow();
         let viewport_rect = cache.covered_world_rect;
         let mut gaps_screen_buf: Vec<(Vec2, f32)> = Vec::new();
@@ -300,49 +535,6 @@ impl Editor {
                 4.0 * self.canvas.zoom,
                 theme::ACCENT_PRIMARY.mq_with_alpha(0.8),
             );
-        }
-
-        // 1.5. Draw Text Annotations
-        for (idx, ann) in self.circuit.annotations.iter().enumerate() {
-            let screen_pos = self.to_screen_space(ann.pos);
-            let target_font_size = (15.0 * self.canvas.zoom).max(8.0);
-
-            let (text_w, _) = self.measure_text_dims(&ann.text, target_font_size);
-            if screen_pos.x + text_w < 0.0
-                || screen_pos.x > sw
-                || screen_pos.y < 0.0
-                || screen_pos.y - target_font_size > sh
-            {
-                continue;
-            }
-
-            let is_selected = self.canvas.selected_annotation_idx == Some(idx);
-            let color = if is_selected {
-                theme::ACCENT_PRIMARY.mq_with_alpha(0.95)
-            } else {
-                theme::TEXT_SECONDARY.mq_with_alpha(0.8)
-            };
-            draw_text_label(
-                painter,
-                &ann.text,
-                screen_pos.x,
-                screen_pos.y,
-                target_font_size,
-                color,
-            );
-
-            if is_selected {
-                let pad = 4.0 * self.canvas.zoom;
-                draw_rect_lines(
-                    painter,
-                    screen_pos.x - pad,
-                    screen_pos.y - target_font_size - pad + 3.0 * self.canvas.zoom,
-                    text_w + pad * 2.0,
-                    target_font_size + pad * 2.0,
-                    1.5 * self.canvas.zoom,
-                    theme::ACCENT_PRIMARY.mq_with_alpha(0.6),
-                );
-            }
         }
 
         // 1.9 Pre-calculate 4-state input port signals for cached visible wires (preserving 0b11 Contention & 0b00 Floating)
@@ -688,42 +880,32 @@ impl Editor {
                     }
                 }
                 ComponentType::SubChip(_) => {
-                    draw_rounded_rect(
+                    let (in_c, out_c) = self.get_component_ports_count_with_width(
+                        comp.comp_type,
+                        Some(comp.bus_width()),
+                    );
+                    render_subchip_chassis(
                         painter,
-                        screen_pos.x,
-                        screen_pos.y,
+                        screen_pos,
                         comp_width,
                         comp_height,
-                        corner_radius,
-                        theme::BG_PANEL.mq(),
+                        self.canvas.zoom,
+                        accent_color,
+                        &comp.label,
+                        in_c,
+                        out_c,
                     );
-                    // Subtle IC header tint band
-                    let header_h = (18.0 * self.canvas.zoom).min(comp_height * 0.35);
-                    draw_rounded_rect(
-                        painter,
-                        screen_pos.x + 1.0,
-                        screen_pos.y + 1.0,
-                        (comp_width - 2.0).max(1.0),
-                        header_h,
-                        corner_radius * 0.8,
-                        Color::new(accent_color.r, accent_color.g, accent_color.b, 0.16),
-                    );
-                    // Classic top IC DIP alignment notch
-                    if self.canvas.zoom >= 0.4 {
-                        draw_circle_filled(
-                            painter,
-                            cx,
-                            screen_pos.y + 2.0 * self.canvas.zoom,
-                            (4.0 * self.canvas.zoom).min(comp_width * 0.08),
-                            theme::BG_CANVAS.mq(),
-                        );
-                    }
-                    // Alt X-Ray Peek: render translucent mini blueprint gates inside SubChip box
+                    // Alt X-Ray Peek: render translucent mini blueprint gates inside SubChip silicon cavity
                     if self.canvas.xray_peek
                         && let ComponentType::SubChip(bp_idx) = comp.comp_type
                         && let Some(bp) = self.engine.library.get(bp_idx)
                         && !bp.components.is_empty()
                     {
+                        let lead = crate::editor::types::SUBCHIP_PIN_LEAD * self.canvas.zoom;
+                        let header_h = (crate::editor::types::SUBCHIP_HEADER_H * self.canvas.zoom)
+                            .min(comp_height * 0.42);
+                        let body_x = screen_pos.x + lead;
+                        let body_w = (comp_width - lead * 2.0).max(20.0);
                         let (mut bmin_x, mut bmin_y) = (f32::MAX, f32::MAX);
                         let (mut bmax_x, mut bmax_y) = (f32::MIN, f32::MIN);
                         for ic in &bp.components {
@@ -735,15 +917,15 @@ impl Editor {
                         let bw = (bmax_x - bmin_x).max(40.0);
                         let bh = (bmax_y - bmin_y).max(30.0);
                         let pad = 10.0 * self.canvas.zoom;
-                        let iw = (comp_width - pad * 2.0).max(10.0);
-                        let ih = (comp_height - pad * 2.0).max(10.0);
+                        let iw = (body_w - pad * 2.0).max(10.0);
+                        let ih = (comp_height - header_h - pad * 1.5).max(10.0);
                         for ic in bp.components.iter().take(64) {
                             let nx = (ic.pos.0 - bmin_x) / bw;
                             let ny = (ic.pos.1 - bmin_y) / bh;
                             draw_rounded_rect(
                                 painter,
-                                screen_pos.x + pad + nx * (iw - 8.0),
-                                screen_pos.y + pad + ny * (ih - 6.0),
+                                body_x + pad + nx * (iw - 8.0),
+                                screen_pos.y + header_h + pad * 0.5 + ny * (ih - 6.0),
                                 7.0 * self.canvas.zoom.max(0.4),
                                 5.0 * self.canvas.zoom.max(0.4),
                                 1.5,
@@ -751,16 +933,6 @@ impl Editor {
                             );
                         }
                     }
-                    draw_rounded_rect_lines(
-                        painter,
-                        screen_pos.x,
-                        screen_pos.y,
-                        comp_width,
-                        comp_height,
-                        corner_radius,
-                        2.0 * self.canvas.zoom,
-                        accent_color,
-                    );
                 }
                 _ => {
                     draw_rounded_rect(
@@ -799,8 +971,12 @@ impl Editor {
                 );
             }
 
-            if comp.comp_type != ComponentType::SevenSegment && self.canvas.zoom >= 0.35 {
-                let font_size = 12.5 * self.canvas.zoom;
+            if !matches!(
+                comp.comp_type,
+                ComponentType::SevenSegment | ComponentType::SubChip(_)
+            ) && self.canvas.zoom >= 0.35
+            {
+                let font_size = 12.0 * self.canvas.zoom;
 
                 let (label_x, label_text) = match comp.comp_type {
                     ComponentType::Input => (
@@ -864,6 +1040,15 @@ impl Editor {
 
             let mut seg_states = [false; 8];
 
+            let is_subchip = matches!(comp.comp_type, ComponentType::SubChip(_));
+            let lead = if is_subchip {
+                crate::editor::types::SUBCHIP_PIN_LEAD * self.canvas.zoom
+            } else {
+                0.0
+            };
+            let body_left_x = screen_pos.x + lead;
+            let body_right_x = screen_pos.x + comp_width - lead;
+
             #[allow(clippy::needless_range_loop)]
             for i in 0..inputs_count {
                 let port_pos = self.to_screen_space(comp.input_port_pos(i, inputs_count));
@@ -875,6 +1060,17 @@ impl Editor {
 
                 if comp.comp_type == ComponentType::SevenSegment && i < 8 {
                     seg_states[i] = raw_in == 0b10;
+                }
+
+                if is_subchip {
+                    render_subchip_pin_lead(
+                        painter,
+                        port_pos.x,
+                        port_pos.y,
+                        body_left_x,
+                        self.canvas.zoom,
+                        raw_in,
+                    );
                 }
 
                 draw_signal_pin(
@@ -899,6 +1095,17 @@ impl Editor {
                         0b00
                     };
 
+                if is_subchip {
+                    render_subchip_pin_lead(
+                        painter,
+                        port_pos.x,
+                        port_pos.y,
+                        body_right_x,
+                        self.canvas.zoom,
+                        raw_out,
+                    );
+                }
+
                 draw_signal_pin(
                     painter,
                     port_pos.x,
@@ -909,12 +1116,12 @@ impl Editor {
                 );
             }
 
-            // Draw custom port names inside sub-chip boundary boxes
+            // Draw custom port names inside sub-chip chassis boundary
             if let ComponentType::SubChip(idx) = comp.comp_type
                 && let Some(bp) = self.engine.library.get(idx)
                 && self.canvas.zoom >= 0.35
             {
-                let target_text_size_px = (10.0 * self.canvas.zoom).max(5.0);
+                let target_text_size_px = (9.5 * self.canvas.zoom).max(5.0);
 
                 for i in 0..inputs_count {
                     let port_pos = self.to_screen_space(comp.input_port_pos(i, inputs_count));
@@ -926,7 +1133,7 @@ impl Editor {
                     draw_text_left_center(
                         painter,
                         &name,
-                        port_pos.x + 7.0 * self.canvas.zoom,
+                        body_left_x + 5.0 * self.canvas.zoom,
                         port_pos.y,
                         target_text_size_px,
                         theme::TEXT_SECONDARY.mq(),
@@ -942,7 +1149,7 @@ impl Editor {
                     draw_text_right_center(
                         painter,
                         &name,
-                        port_pos.x - 7.0 * self.canvas.zoom,
+                        body_right_x - 5.0 * self.canvas.zoom,
                         port_pos.y,
                         target_text_size_px,
                         theme::TEXT_SECONDARY.mq(),
@@ -1120,13 +1327,32 @@ impl Editor {
                 for c in self.circuit.components.iter().take(400) {
                     let cx = mx + 6.0 + (c.pos.x - wmin_x) * scale;
                     let cy = my + 6.0 + (c.pos.y - wmin_y) * scale;
+                    let mini_col = match c.comp_type {
+                        ComponentType::SubChip(_) => theme::COMP_SUBCHIP.mq_with_alpha(0.85),
+                        ComponentType::Nand => theme::COMP_NAND.mq_with_alpha(0.8),
+                        ComponentType::Input | ComponentType::Output => {
+                            let active = self
+                                .engine
+                                .visual_to_sim_map
+                                .get(&c.id)
+                                .is_some_and(|&g| self.read_gate_state(g));
+                            if active {
+                                theme::ACCENT_ACTIVE.mq_with_alpha(0.95)
+                            } else {
+                                theme::TEXT_SECONDARY.mq_with_alpha(0.6)
+                            }
+                        }
+                        ComponentType::SevenSegment => theme::COMP_SEVENSEG.mq_with_alpha(0.85),
+                        ComponentType::TriStateBuffer => theme::COMP_TRISTATE.mq_with_alpha(0.85),
+                        _ => theme::TEXT_SECONDARY.mq_with_alpha(0.65),
+                    };
                     draw_rect(
                         painter,
                         cx,
                         cy,
                         (c.width * scale).max(2.0),
                         (c.height * scale).max(2.0),
-                        theme::TEXT_SECONDARY.mq_with_alpha(0.65),
+                        mini_col,
                     );
                 }
                 let tl_w = self.to_world_space(vec2(vx, vy));

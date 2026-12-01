@@ -45,15 +45,45 @@ impl Editor {
         // Fast Path: When zoomed out (< 0.38) or when the wire has no crossing bridge-arc gaps,
         // emit a single batched `egui::Shape::line` polyline instead of tessellating per-segment circles.
         if self.canvas.zoom < 0.38 || gaps.is_empty() {
-            let mut poly_points = Vec::with_capacity(segments.len() + 1);
+            let mut raw_points = Vec::with_capacity(segments.len() + 1);
             for (idx, &(a, b)) in segments.iter().enumerate() {
                 if idx == 0 {
-                    poly_points.push(egui::pos2(a.x, a.y));
+                    raw_points.push(a);
                 }
                 if a.distance(b) > 0.25 {
-                    poly_points.push(egui::pos2(b.x, b.y));
+                    raw_points.push(b);
                 }
             }
+            let poly_points: Vec<egui::Pos2> = if self.canvas.zoom >= 0.38 && raw_points.len() >= 3
+            {
+                let chamfer = 3.0 * self.canvas.zoom;
+                let mut out = Vec::with_capacity(raw_points.len() * 2);
+                out.push(egui::pos2(raw_points[0].x, raw_points[0].y));
+                for i in 1..(raw_points.len() - 1) {
+                    let prev = raw_points[i - 1];
+                    let curr = raw_points[i];
+                    let next = raw_points[i + 1];
+                    let d_in = curr.distance(prev);
+                    let d_out = next.distance(curr);
+                    let c = chamfer.min(d_in * 0.35).min(d_out * 0.35);
+                    if c >= 1.2 {
+                        let p_before = curr + (prev - curr) / d_in * c;
+                        let p_after = curr + (next - curr) / d_out * c;
+                        out.push(egui::pos2(p_before.x, p_before.y));
+                        out.push(egui::pos2(p_after.x, p_after.y));
+                    } else {
+                        out.push(egui::pos2(curr.x, curr.y));
+                    }
+                }
+                let last = *raw_points.last().unwrap();
+                out.push(egui::pos2(last.x, last.y));
+                out
+            } else {
+                raw_points
+                    .into_iter()
+                    .map(|p| egui::pos2(p.x, p.y))
+                    .collect()
+            };
 
             if (is_active || is_selected) && self.canvas.zoom >= 0.35 {
                 let glow_base = if is_selected {

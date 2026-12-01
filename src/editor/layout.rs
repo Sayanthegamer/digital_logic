@@ -13,23 +13,152 @@ struct LayoutNode {
     children: Vec<(usize, usize, usize)>,
 }
 
+/// Resolve horizontal overlaps among components whose Y intervals intersect, monotonically
+/// pushing colliding right-hand items rightward without disturbing non-overlapping layouts.
+pub fn resolve_horizontal_overlaps(components: &mut [VisualComponent], min_gap: f32) {
+    if components.len() < 2 {
+        return;
+    }
+    let mut order: Vec<usize> = (0..components.len()).collect();
+    order.sort_by(|&a, &b| {
+        components[a]
+            .pos
+            .x
+            .partial_cmp(&components[b].pos.x)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(
+                components[a]
+                    .pos
+                    .y
+                    .partial_cmp(&components[b].pos.y)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
+            .then(components[a].id.cmp(&components[b].id))
+    });
+
+    let y_pad = 12.0;
+    for ii in 0..order.len() {
+        let i = order[ii];
+        let ax = components[i].pos.x;
+        let ay = components[i].pos.y;
+        let aw = components[i].width;
+        let ah = components[i].height;
+
+        for &j in &order[(ii + 1)..] {
+            let by = components[j].pos.y;
+            let bh = components[j].height;
+            let y_intersects = by < ay + ah + y_pad && by + bh > ay - y_pad;
+            if y_intersects {
+                let required_x = ((ax + aw + min_gap) / 10.0).ceil() * 10.0;
+                if components[j].pos.x < required_x {
+                    components[j].pos.x = required_x;
+                }
+            }
+        }
+    }
+}
+
 #[allow(clippy::needless_range_loop)]
 pub fn auto_arrange(components: &mut [VisualComponent], connections: &[VisualConnection]) {
     if components.is_empty() {
         return;
     }
 
-    let mut id_to_idx = HashMap::new();
+    let n = components.len();
+    let mut id_to_idx = HashMap::with_capacity(n);
     for (i, comp) in components.iter().enumerate() {
         id_to_idx.insert(comp.id, i);
     }
 
-    // 1. Build Adjacency List preserving port indices (src_port, tgt_port)
-    let mut adj: Vec<Vec<(usize, usize, usize)>> = vec![vec![]; components.len()];
+    // Partition components into weakly connected modules so unrelated circuits never interleave.
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    fn union(parent: &mut [usize], a: usize, b: usize) {
+        let ra = find(parent, a);
+        let rb = find(parent, b);
+        if ra != rb {
+            parent[rb] = ra;
+        }
+    }
+
     for conn in connections {
-        if let (Some(&src_idx), Some(&tgt_idx)) = (
+        if let (Some(&s), Some(&t)) = (
             id_to_idx.get(&conn.src_comp_id),
             id_to_idx.get(&conn.tgt_comp_id),
+        ) {
+            union(&mut parent, s, t);
+        }
+    }
+
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..n {
+        let root = find(&mut parent, i);
+        groups.entry(root).or_default().push(i);
+    }
+
+    let mut module_list: Vec<(f32, f32, Vec<usize>)> = groups
+        .into_values()
+        .map(|idxs| {
+            let min_y = idxs
+                .iter()
+                .map(|&i| components[i].pos.y)
+                .fold(f32::INFINITY, f32::min);
+            let min_x = idxs
+                .iter()
+                .map(|&i| components[i].pos.x)
+                .fold(f32::INFINITY, f32::min);
+            (min_y, min_x, idxs)
+        })
+        .collect();
+
+    module_list.sort_by(|a, b| {
+        let band_a = (a.0 / 160.0).floor();
+        let band_b = (b.0 / 160.0).floor();
+        band_a
+            .partial_cmp(&band_b)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
+
+    let mut cursor_y = 100.0_f32;
+    let module_gap_y = 90.0_f32;
+    for (_my, _mx, mod_indices) in module_list {
+        let mod_height =
+            auto_arrange_subgraph(components, connections, &mod_indices, 100.0, cursor_y);
+        cursor_y = ((cursor_y + mod_height + module_gap_y) / 20.0).ceil() * 20.0;
+    }
+}
+
+#[allow(clippy::needless_range_loop)]
+fn auto_arrange_subgraph(
+    all_components: &mut [VisualComponent],
+    connections: &[VisualConnection],
+    member_indices: &[usize],
+    origin_x: f32,
+    origin_y: f32,
+) -> f32 {
+    if member_indices.is_empty() {
+        return 0.0;
+    }
+
+    let m = member_indices.len();
+    let mut id_to_local = HashMap::with_capacity(m);
+    for (local_i, &global_i) in member_indices.iter().enumerate() {
+        id_to_local.insert(all_components[global_i].id, local_i);
+    }
+
+    // 1. Build Adjacency List preserving port indices (src_port, tgt_port)
+    let mut adj: Vec<Vec<(usize, usize, usize)>> = vec![vec![]; m];
+    for conn in connections {
+        if let (Some(&src_idx), Some(&tgt_idx)) = (
+            id_to_local.get(&conn.src_comp_id),
+            id_to_local.get(&conn.tgt_comp_id),
         ) && src_idx != tgt_idx
             && !adj[src_idx]
                 .iter()
@@ -40,11 +169,11 @@ pub fn auto_arrange(components: &mut [VisualComponent], connections: &[VisualCon
     }
 
     // 2. Cycle Removal (DFS) -> DAG
-    let mut visited = vec![false; components.len()];
-    let mut rec_stack = vec![false; components.len()];
-    let mut dag_adj: Vec<Vec<(usize, usize, usize)>> = vec![vec![]; components.len()];
+    let mut visited = vec![false; m];
+    let mut rec_stack = vec![false; m];
+    let mut dag_adj: Vec<Vec<(usize, usize, usize)>> = vec![vec![]; m];
 
-    for i in 0..components.len() {
+    for i in 0..m {
         if !visited[i] {
             dfs_iterative(i, &adj, &mut visited, &mut rec_stack, &mut dag_adj);
         }
@@ -81,14 +210,14 @@ pub fn auto_arrange(components: &mut [VisualComponent], connections: &[VisualCon
     }
 
     // 3. Kahn's Algorithm for Longest-Path Layer Assignment on DAG
-    let mut in_degree = vec![0; components.len()];
-    for u in 0..components.len() {
+    let mut in_degree = vec![0; m];
+    for u in 0..m {
         for &(v, _, _) in &dag_adj[u] {
             in_degree[v] += 1;
         }
     }
 
-    let mut layer = vec![0; components.len()];
+    let mut layer = vec![0; m];
     let mut queue = VecDeque::new();
 
     for (i, &deg) in in_degree.iter().enumerate() {
@@ -110,18 +239,19 @@ pub fn auto_arrange(components: &mut [VisualComponent], connections: &[VisualCon
     // 4. Augmented Graph with Dummy Nodes for multi-layer edges
     let mut nodes = Vec::new();
 
-    for i in 0..components.len() {
+    for local_i in 0..m {
+        let comp = &all_components[member_indices[local_i]];
         nodes.push(LayoutNode {
-            comp_idx: Some(i),
-            layer: layer[i],
-            width: components[i].width,
-            height: components[i].height,
+            comp_idx: Some(local_i),
+            layer: layer[local_i],
+            width: comp.width,
+            height: comp.height,
             parents: Vec::new(),
             children: Vec::new(),
         });
     }
 
-    for u in 0..components.len() {
+    for u in 0..m {
         for &(v, sp, tp) in &dag_adj[u] {
             let lu = layer[u];
             let lv = layer[v];
@@ -162,11 +292,11 @@ pub fn auto_arrange(components: &mut [VisualComponent], connections: &[VisualCon
         layers[l].sort_by(|&a, &b| {
             let ya = nodes[a]
                 .comp_idx
-                .map(|idx| components[idx].pos.y)
+                .map(|idx| all_components[member_indices[idx]].pos.y)
                 .unwrap_or(0.0);
             let yb = nodes[b]
                 .comp_idx
-                .map(|idx| components[idx].pos.y)
+                .map(|idx| all_components[member_indices[idx]].pos.y)
                 .unwrap_or(0.0);
             ya.partial_cmp(&yb)
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -341,7 +471,7 @@ pub fn auto_arrange(components: &mut [VisualComponent], connections: &[VisualCon
         }
     }
 
-    // Step 6c: Shift entire layout so global top edge starts cleanly at y = 100.0
+    // Step 6c: Shift subgraph so top edge starts cleanly at origin_y
     let min_top_y = nodes
         .iter()
         .enumerate()
@@ -349,23 +479,25 @@ pub fn auto_arrange(components: &mut [VisualComponent], connections: &[VisualCon
         .map(|(idx, n)| center_y[idx] - n.height * 0.5)
         .fold(f32::INFINITY, f32::min);
     let y_offset = if min_top_y.is_finite() {
-        100.0 - min_top_y
+        origin_y - min_top_y
     } else {
-        100.0
+        origin_y
     };
 
     // Step 6d: Assign X and Y coordinates snapped to 20px grid while preventing any post-snap overlap
-    let x_gap: f32 = 180.0;
-    let mut current_x: f32 = 100.0;
+    let mut current_x: f32 = origin_x;
+    let mut max_bottom_y: f32 = origin_y;
 
     for l in 0..=max_layer {
         let mut layer_max_width: f32 = 0.0;
         let mut prev_bottom: Option<f32> = None;
+        let edges_out: usize = layers[l].iter().map(|&idx| nodes[idx].children.len()).sum();
 
         for &idx in &layers[l] {
             layer_max_width = layer_max_width.max(nodes[idx].width);
 
-            if let Some(comp_idx) = nodes[idx].comp_idx {
+            if let Some(local_idx) = nodes[idx].comp_idx {
+                let global_idx = member_indices[local_idx];
                 let raw_x = current_x;
                 let raw_y = center_y[idx] - nodes[idx].height * 0.5 + y_offset;
 
@@ -379,11 +511,16 @@ pub fn auto_arrange(components: &mut [VisualComponent], connections: &[VisualCon
                     }
                 }
 
-                components[comp_idx].pos = Vec2::new(final_x, final_y);
-                prev_bottom = Some(final_y + components[comp_idx].height);
+                all_components[global_idx].pos = Vec2::new(final_x, final_y);
+                let bottom = final_y + all_components[global_idx].height;
+                prev_bottom = Some(bottom);
+                max_bottom_y = max_bottom_y.max(bottom);
             }
         }
 
+        let x_gap = (150.0 + (edges_out as f32) * 8.0).clamp(160.0, 380.0);
         current_x += layer_max_width + x_gap;
     }
+
+    (max_bottom_y - origin_y).max(40.0)
 }

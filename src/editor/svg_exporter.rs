@@ -109,11 +109,12 @@ impl Editor {
 
                 let wire_state = self.get_raw_wire_state(wire.src_comp_id, wire.src_port);
 
-                let (wire_color, thickness) = match wire_state {
-                    0b00 => (theme::ACCENT_GENERIC, 1.3),
-                    0b01 => (theme::ACCENT_INACTIVE, 1.6),
-                    0b10 => (theme::ACCENT_PRIMARY, 2.2),
-                    _ => (theme::COMP_NAND, 2.8),
+                let wire_color = theme::signal_color_for_state(wire_state);
+                let thickness = match wire_state {
+                    0b00 => 1.3,
+                    0b01 => 1.6,
+                    0b10 => 2.2,
+                    _ => 2.8,
                 };
 
                 let wire_color_hex = wire_color.to_hex();
@@ -174,7 +175,7 @@ impl Editor {
                     ComponentType::Input | ComponentType::Output => {
                         let is_active =
                             if let Some(&gate_idx) = self.engine.visual_to_sim_map.get(&comp.id) {
-                                self.engine.simulator.get_state(gate_idx)
+                                self.read_gate_state(gate_idx)
                             } else {
                                 false
                             };
@@ -186,7 +187,7 @@ impl Editor {
                     }
                     ComponentType::SubChip(_) => theme::COMP_SUBCHIP,
                     ComponentType::SevenSegment => theme::COMP_SEVENSEG,
-                    ComponentType::TriStateBuffer => theme::COMP_NAND,
+                    ComponentType::TriStateBuffer => theme::COMP_TRISTATE,
                     _ => theme::ACCENT_GENERIC,
                 };
                 theme_color.to_hex()

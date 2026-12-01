@@ -7,7 +7,11 @@ impl Editor {
     // Helper to draw the unified properties window
     pub(crate) fn draw_properties_ui(&mut self, ui: &mut egui::Ui) {
         if !self.canvas.inspection_path.is_empty() {
-            if let Some((blueprint, _)) = self.get_inspected_blueprint_and_components() {
+            let exit_clicked = if let Some(bp_idx) =
+                self.get_blueprint_idx_for_path(&self.canvas.inspection_path)
+                && let Some(blueprint) = self.engine.library.get(bp_idx)
+            {
+                let prim_gates = self.count_blueprint_primitive_gates(bp_idx);
                 ui.heading(format!("{} Inspecting Block", theme::ICON_SETTINGS));
                 ui.colored_label(egui::Color32::from_rgb(0, 180, 255), &blueprint.name);
                 ui.separator();
@@ -22,22 +26,21 @@ impl Editor {
                         ui.label("Outputs:");
                         ui.label(format!("{}", blueprint.outputs));
                         ui.end_row();
-                        ui.label("Internal Gates:");
+                        ui.label("Internal Blocks:");
                         ui.label(format!("{}", blueprint.components.len()));
+                        ui.end_row();
+                        ui.label("Primitive NANDs:");
+                        ui.label(format!("{prim_gates}"));
                         ui.end_row();
                     });
 
                 ui.add_space(10.0);
-                if ui.button("← Exit Inspection").clicked() {
-                    self.canvas.inspection_path.pop();
-                    if let Some((stashed_pan, stashed_zoom)) =
-                        self.canvas.inspection_camera_stack.pop()
-                    {
-                        self.canvas.pan = stashed_pan;
-                        self.canvas.zoom = stashed_zoom;
-                    }
-                    self.canvas.selected_comp_id = None;
-                }
+                ui.button("← Exit Inspection").clicked()
+            } else {
+                false
+            };
+            if exit_clicked {
+                self.exit_inspection_step();
             }
         } else {
             // Delete Selected Button (Touch / UI alternative to Delete key)
@@ -351,6 +354,41 @@ impl Editor {
             }
 
             if !has_selection {
+                egui::CollapsingHeader::new("Silicon Telemetry")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        let gate_count = self.engine.simulator.nodes.len();
+                        let wire_count = self.circuit.connections.len();
+                        let domains = self.engine.simulator.sleep_domains.len();
+                        let ticks = self
+                            .engine
+                            .latest_snapshot
+                            .as_ref()
+                            .map(|s| s.sim_tick_counter)
+                            .unwrap_or(self.engine.sim_tick_counter as u64);
+                        egui::Grid::new("silicon_telemetry_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Blocks:");
+                                ui.monospace(format!("{}", self.circuit.components.len()));
+                                ui.end_row();
+                                ui.label("Wires:");
+                                ui.monospace(format!("{wire_count}"));
+                                ui.end_row();
+                                ui.label("Compiled Nodes:");
+                                ui.monospace(format!("{gate_count}"));
+                                ui.end_row();
+                                ui.label("Sleep Domains:");
+                                ui.monospace(format!("{domains}"));
+                                ui.end_row();
+                                ui.label("Sim Ticks:");
+                                ui.monospace(format!("{ticks}"));
+                                ui.end_row();
+                            });
+                    });
+
+                ui.add_space(5.0);
                 egui::CollapsingHeader::new("Canvas Settings")
                     .default_open(true)
                     .show(ui, |ui| {

@@ -126,6 +126,12 @@ impl Editor {
                 self.engine.instance_tree = crate::engine::types::InstanceTree::default();
                 self.engine.active_clocks.clear();
                 self.compile();
+                crate::editor::layout::resolve_horizontal_overlaps(
+                    &mut self.circuit.components,
+                    48.0,
+                );
+                self.recompute_wire_offsets(None);
+                self.rebuild_spatial_grid();
                 return true;
             }
         }

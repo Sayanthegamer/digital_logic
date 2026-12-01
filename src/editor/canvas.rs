@@ -1208,25 +1208,34 @@ impl Editor {
         let mut height = 40.0 + (max_ports as f32 * 16.0);
         let mut width = match comp_type {
             ComponentType::SubChip(idx) => {
+                height = crate::editor::types::SUBCHIP_HEADER_H
+                    + (max_ports.max(1) as f32 * 20.0)
+                    + 12.0;
                 if let Some(bp) = self.engine.library.get(idx) {
-                    let max_in = bp.input_names.iter().map(|n| n.len()).max().unwrap_or(0);
-                    let max_out = bp.output_names.iter().map(|n| n.len()).max().unwrap_or(0);
-                    let title_len = bp.name.len();
+                    let max_in = bp
+                        .input_names
+                        .iter()
+                        .map(|n| n.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    let max_out = bp
+                        .output_names
+                        .iter()
+                        .map(|n| n.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    let title_len = bp.name.chars().count();
 
-                    // Left port text takes ~8px per char + 10px padding
-                    let left_w = (max_in as f32 * 8.0) + 10.0;
-                    // Right port text takes ~8px per char + 10px padding
-                    let right_w = (max_out as f32 * 8.0) + 10.0;
-                    // Title takes ~10px per char
-                    let title_w = (title_len as f32) * 10.0;
+                    // Header strip owns the title; pin rows only need left + center gutter + right labels + leads.
+                    let left_w = (max_in as f32 * 6.5) + 10.0;
+                    let right_w = (max_out as f32 * 6.5) + 10.0;
+                    let title_w = (title_len as f32 * 7.8) + 42.0;
+                    let pin_row_w =
+                        left_w + right_w + 26.0 + crate::editor::types::SUBCHIP_PIN_LEAD * 2.0;
 
-                    // Since the title is centered at width / 2.0, reserve symmetric clearance for the wider port column on both sides
-                    let side_w = left_w.max(right_w);
-                    let total_w = title_w + side_w * 2.0 + 36.0;
-
-                    total_w.max(120.0)
+                    pin_row_w.max(title_w).clamp(130.0, 290.0)
                 } else {
-                    100.0
+                    130.0
                 }
             }
             ComponentType::BusJoiner | ComponentType::BusSplitter => 50.0,
@@ -1369,6 +1378,8 @@ impl Editor {
             });
             bp_out_to_visual_id.insert(i, vis_id);
         }
+
+        crate::editor::layout::resolve_horizontal_overlaps(&mut self.circuit.components, 56.0);
 
         for conn in bp.connections {
             let src_comp_id = match conn.source {

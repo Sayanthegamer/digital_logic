@@ -485,6 +485,7 @@ pub struct CanvasState {
     // Inspection
     pub inspection_path: Vec<usize>,
     pub inspection_camera_stack: Vec<(Vec2, f32)>,
+    pub inspection_cache: std::cell::RefCell<Option<InspectionCache>>,
 
     // Sub-chip editing state
     pub editing_target: EditingTarget,
@@ -510,6 +511,24 @@ pub struct WorldGap {
     pub lower_conn: VisualConnection,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct InspectionCache {
+    pub path: Vec<usize>,
+    pub bp_idx: usize,
+    pub bp_name: String,
+    pub input_names: Vec<String>,
+    pub output_names: Vec<String>,
+    pub input_positions: Vec<Vec2>,
+    pub output_positions: Vec<Vec2>,
+    pub internal_comps: Vec<VisualComponent>,
+    pub connections: Vec<(VisualConnection, crate::engine::TraceNode, bool)>,
+    pub wire_offsets: HashMap<VisualConnection, f32>,
+    pub wire_detours: HashMap<VisualConnection, f32>,
+    pub upper_gaps: HashMap<VisualConnection, Vec<WorldGap>>,
+    pub t_junctions: Vec<(Vec2, VisualConnection)>,
+    pub node_drivers: HashMap<crate::engine::TraceNode, crate::engine::OutputSource>,
+}
+
 #[derive(Default)]
 pub struct CachedRenderGeometry {
     pub topology_epoch: u64,
@@ -520,6 +539,7 @@ pub struct CachedRenderGeometry {
     pub intersections: Vec<crate::editor::wire_junctions::WireIntersection>,
     pub upper_gaps: HashMap<VisualConnection, Vec<WorldGap>>,
     pub label_galleys: HashMap<usize, (String, u32, Arc<egui::Galley>)>,
+    pub annotation_galleys: HashMap<usize, (u64, u32, Arc<egui::Galley>)>,
     pub rebuilds: u64,
 }
 
@@ -577,6 +597,7 @@ impl Default for CanvasState {
             last_touch_center: None,
             inspection_path: Vec::new(),
             inspection_camera_stack: Vec::new(),
+            inspection_cache: std::cell::RefCell::new(None),
             editing_target: EditingTarget::MainCanvas,
             stashed_main_canvas: None,
             right_drag_dist: 0.0,

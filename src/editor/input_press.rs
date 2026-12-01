@@ -5,6 +5,43 @@ use crate::engine::ComponentType;
 
 impl Editor {
     pub fn handle_canvas_left_press(&mut self, mouse_pos_world: Vec2) {
+        // Click on floating corner minimap to pan camera smoothly
+        if self.ui.show_minimap && self.circuit.components.len() >= 12 {
+            let sw = self.screen_width();
+            let sh = self.screen_height();
+            let (vx, vy, vw, vh) = self.ui.canvas_viewport.unwrap_or((0.0, 0.0, sw, sh));
+            if vw > 360.0 && vh > 240.0 {
+                let map_w = 136.0;
+                let map_h = 88.0;
+                let mx = vx + vw - map_w - 14.0;
+                let my = vy + vh - map_h - 14.0;
+                let screen_pt = self.to_screen_space(mouse_pos_world);
+                if screen_pt.x >= mx
+                    && screen_pt.x <= mx + map_w
+                    && screen_pt.y >= my
+                    && screen_pt.y <= my + map_h
+                {
+                    let (mut wmin_x, mut wmin_y) = (f32::MAX, f32::MAX);
+                    let (mut wmax_x, mut wmax_y) = (f32::MIN, f32::MIN);
+                    for c in &self.circuit.components {
+                        wmin_x = wmin_x.min(c.pos.x);
+                        wmin_y = wmin_y.min(c.pos.y);
+                        wmax_x = wmax_x.max(c.pos.x + c.width);
+                        wmax_y = wmax_y.max(c.pos.y + c.height);
+                    }
+                    let span_x = (wmax_x - wmin_x).max(100.0);
+                    let span_y = (wmax_y - wmin_y).max(100.0);
+                    let scale = ((map_w - 12.0) / span_x).min((map_h - 12.0) / span_y);
+                    let target_wx = wmin_x + ((screen_pt.x - (mx + 6.0)) / scale);
+                    let target_wy = wmin_y + ((screen_pt.y - (my + 6.0)) / scale);
+                    let center_screen = Vec2::new(vx + vw * 0.5, vy + vh * 0.5);
+                    self.canvas.target_pan =
+                        Some(center_screen - Vec2::new(target_wx, target_wy) * self.canvas.zoom);
+                    return;
+                }
+            }
+        }
+
         let mut clicked_something = false;
 
         let shift_down = self.canvas.frame_input.shift_down;
@@ -77,8 +114,16 @@ impl Editor {
             } else {
                 let mut clicked_ann = None;
                 for (idx, ann) in self.circuit.annotations.iter().enumerate() {
-                    let (text_w, _) = self.measure_text_dims(&ann.text, 15.0);
-                    let rect = Rect::new(ann.pos.x - 5.0, ann.pos.y - 14.0, text_w + 10.0, 20.0);
+                    let (raw_w, raw_h) = self.measure_text_dims(&ann.text, 11.5);
+                    let card_w = raw_w.clamp(80.0, 440.0);
+                    let wrapped_rows = (raw_w / 440.0).ceil().max(1.0);
+                    let card_h = (raw_h * wrapped_rows).max(18.0);
+                    let rect = Rect::new(
+                        ann.pos.x - 6.0,
+                        ann.pos.y - 12.0,
+                        card_w + 16.0,
+                        card_h + 12.0,
+                    );
                     if rect.contains(mouse_pos_world) {
                         clicked_ann = Some(idx);
                         break;

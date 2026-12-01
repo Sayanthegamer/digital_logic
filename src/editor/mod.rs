@@ -181,11 +181,19 @@ impl Editor {
         self.ui.screen_size.1.max(1.0)
     }
 
-    /// Deterministic text width/height measurement (used for layout & hit-testing).
+    /// Deterministic multi-line text width/height measurement (used for layout & hit-testing).
     #[inline(always)]
     pub fn measure_text_dims(&self, text: &str, font_size: f32) -> (f32, f32) {
-        let width = (text.chars().count() as f32) * font_size * 0.56;
-        (width, font_size)
+        let mut max_chars = 0usize;
+        let mut line_count = 0usize;
+        for line in text.split('\n') {
+            line_count += 1;
+            max_chars = max_chars.max(line.chars().count());
+        }
+        let line_count = line_count.max(1);
+        let width = (max_chars as f32) * font_size * 0.50;
+        let height = (line_count as f32) * font_size * 1.32;
+        (width, height)
     }
 
     pub fn enable_worker_thread(&mut self, ctx: &egui::Context) {
@@ -213,6 +221,7 @@ impl Editor {
             .push((self.canvas.pan, self.canvas.zoom));
         self.canvas.inspection_path.push(comp_id);
         self.canvas.selected_comp_id = None;
+        *self.canvas.inspection_cache.borrow_mut() = None;
         if was_empty {
             // Recompile top-level inspected SubChip as raw uncollapsed NANDs for live internal probing
             self.engine.compiled_components.remove(&comp_id);
@@ -223,6 +232,7 @@ impl Editor {
 
     pub fn exit_inspection_step(&mut self) {
         let popped = self.canvas.inspection_path.pop();
+        *self.canvas.inspection_cache.borrow_mut() = None;
         if let Some((stashed_pan, stashed_zoom)) = self.canvas.inspection_camera_stack.pop() {
             self.canvas.pan = stashed_pan;
             self.canvas.zoom = stashed_zoom;

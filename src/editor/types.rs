@@ -1,6 +1,11 @@
 pub use crate::editor::math::{Color, Rect, Vec2, vec2};
 use crate::engine::ComponentType;
 
+/// Vertical header band reserved at the top of packaged `SubChip` ICs so pin 0 never collides with the chip title.
+pub const SUBCHIP_HEADER_H: f32 = 24.0;
+/// Horizontal external metallic pin lead length extending from the IC chassis to each terminal pad.
+pub const SUBCHIP_PIN_LEAD: f32 = 7.0;
+
 pub mod serde_vec2 {
     use crate::editor::math::Vec2;
     use serde::{self, Deserialize, Deserializer, Serializer};
@@ -58,8 +63,14 @@ impl VisualComponent {
         if num_inputs == 0 {
             return self.pos;
         }
-        let spacing = self.height / (num_inputs + 1) as f32;
-        let y = self.pos.y + spacing * (port_idx + 1) as f32;
+        let top_pad = if matches!(self.comp_type, ComponentType::SubChip(_)) && self.height > 36.0 {
+            SUBCHIP_HEADER_H
+        } else {
+            0.0
+        };
+        let body_h = (self.height - top_pad).max(12.0);
+        let spacing = body_h / (num_inputs + 1) as f32;
+        let y = self.pos.y + top_pad + spacing * (port_idx + 1) as f32;
         Vec2::new(self.pos.x, y)
     }
 
@@ -77,8 +88,14 @@ impl VisualComponent {
         if num_outputs == 0 {
             return self.pos + Vec2::new(self.width, 0.0);
         }
-        let spacing = self.height / (num_outputs + 1) as f32;
-        let y = self.pos.y + spacing * (port_idx + 1) as f32;
+        let top_pad = if matches!(self.comp_type, ComponentType::SubChip(_)) && self.height > 36.0 {
+            SUBCHIP_HEADER_H
+        } else {
+            0.0
+        };
+        let body_h = (self.height - top_pad).max(12.0);
+        let spacing = body_h / (num_outputs + 1) as f32;
+        let y = self.pos.y + top_pad + spacing * (port_idx + 1) as f32;
         Vec2::new(self.pos.x + self.width, y)
     }
 }
