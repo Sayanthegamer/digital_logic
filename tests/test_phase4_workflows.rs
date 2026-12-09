@@ -16,6 +16,7 @@ fn build_2in_1out_chip() -> ChipBlueprint {
             pos: (100.0, 100.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![
             Connection {
@@ -78,6 +79,7 @@ fn test_spring_camera_and_inspection_breadcrumbs() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![],
     };
@@ -92,6 +94,7 @@ fn test_spring_camera_and_inspection_breadcrumbs() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.compile();
     editor.enter_inspection_for(1);
@@ -120,6 +123,7 @@ fn test_blueprint_document_tabs_and_pin_reordering() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -131,6 +135,7 @@ fn test_blueprint_document_tabs_and_pin_reordering() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 1,
@@ -196,6 +201,7 @@ fn test_shift_bundle_wiring_and_64bit_bus_width() {
         clock_period: None,
         color: None,
         bus_width: Some(4),
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -207,6 +213,7 @@ fn test_shift_bundle_wiring_and_64bit_bus_width() {
         clock_period: None,
         color: None,
         bus_width: Some(4),
+        peripheral_cfg: None,
     });
     editor.rebuild_comp_map();
 
@@ -233,6 +240,7 @@ fn test_shift_bundle_wiring_and_64bit_bus_width() {
         clock_period: None,
         color: None,
         bus_width: Some(64),
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 11,
@@ -244,6 +252,7 @@ fn test_shift_bundle_wiring_and_64bit_bus_width() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 12,
@@ -255,6 +264,7 @@ fn test_shift_bundle_wiring_and_64bit_bus_width() {
         clock_period: None,
         color: None,
         bus_width: Some(64),
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 10,
@@ -289,6 +299,7 @@ fn test_logic_analyzer_probe_capture() {
         clock_period: Some(4),
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.compile();
     let clk_id = 1usize;

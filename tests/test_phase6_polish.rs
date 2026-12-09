@@ -48,6 +48,7 @@ fn test_svg_export_includes_subchip_header_and_vector_gates() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 2,
@@ -59,6 +60,7 @@ fn test_svg_export_includes_subchip_header_and_vector_gates() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 3,
@@ -70,6 +72,7 @@ fn test_svg_export_includes_subchip_header_and_vector_gates() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
     ];
     editor.circuit.annotations.push(TextAnnotation {
@@ -141,7 +144,10 @@ fn test_tab_undo_isolation_and_chip_name_sync() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
+    editor.ui.persist_global_library = false;
+    editor.import_starter_gates();
     assert_eq!(editor.history.undo_stack.len(), 1);
 
     editor.open_blueprint_tab(0);

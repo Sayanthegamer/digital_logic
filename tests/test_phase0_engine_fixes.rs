@@ -15,6 +15,7 @@ fn build_active_low_dlatch_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // 1: NAND(Data, EN)
         Component {
@@ -22,6 +23,7 @@ fn build_active_low_dlatch_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // 2: NAND(NAND1, EN)
         Component {
@@ -29,6 +31,7 @@ fn build_active_low_dlatch_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // 3 (Q): NAND(NAND1, Q_bar)
         Component {
@@ -36,6 +39,7 @@ fn build_active_low_dlatch_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // 4 (Q_bar): NAND(NAND2, Q)
         Component {
@@ -43,6 +47,7 @@ fn build_active_low_dlatch_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
     ];
 
@@ -183,6 +188,7 @@ fn test_active_low_sleep_domain_polarity() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -194,6 +200,7 @@ fn test_active_low_sleep_domain_polarity() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 3,
@@ -205,6 +212,7 @@ fn test_active_low_sleep_domain_polarity() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 4,
@@ -216,6 +224,7 @@ fn test_active_low_sleep_domain_polarity() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 1,
@@ -294,6 +303,7 @@ fn test_active_low_sleep_domain_polarity() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
             // Internal NOT gate inverting we_pos -> active-low we_n
             Component {
@@ -301,6 +311,7 @@ fn test_active_low_sleep_domain_polarity() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
         ],
         connections: vec![
@@ -398,6 +409,7 @@ fn test_incremental_compile_updates_depths_above_8192_gates() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
         if i == 0 {
             big_conns.push(Connection {
@@ -465,6 +477,7 @@ fn test_incremental_compile_updates_depths_above_8192_gates() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -476,6 +489,7 @@ fn test_incremental_compile_updates_depths_above_8192_gates() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 1,
@@ -497,6 +511,7 @@ fn test_incremental_compile_updates_depths_above_8192_gates() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 11,
@@ -508,6 +523,7 @@ fn test_incremental_compile_updates_depths_above_8192_gates() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 2,

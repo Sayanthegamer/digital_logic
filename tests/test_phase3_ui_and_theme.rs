@@ -86,6 +86,7 @@ fn test_4state_pin_rendering_distinguishes_contention_and_floating() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -97,6 +98,7 @@ fn test_4state_pin_rendering_distinguishes_contention_and_floating() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 3,
@@ -108,6 +110,7 @@ fn test_4state_pin_rendering_distinguishes_contention_and_floating() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 1,

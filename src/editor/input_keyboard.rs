@@ -103,10 +103,7 @@ impl Editor {
                 if let Some((port_idx, is_input)) = port_opt {
                     self.canvas.hovered_port = Some((comp_id, port_idx, is_input));
                     if let Some(comp) = self.get_component(comp_id) {
-                        let (in_count, out_count) = self.get_component_ports_count_with_width(
-                            comp.comp_type,
-                            Some(comp.bus_width()),
-                        );
+                        let (in_count, out_count) = self.get_component_ports_count_for(comp);
                         let pos = if is_input {
                             comp.input_port_pos(port_idx, in_count)
                         } else {
@@ -134,8 +131,7 @@ impl Editor {
         let mut focusable = Vec::new();
         for comp in &self.circuit.components {
             focusable.push((comp.id, None));
-            let (in_count, out_count) =
-                self.get_component_ports_count_with_width(comp.comp_type, Some(comp.bus_width()));
+            let (in_count, out_count) = self.get_component_ports_count_for(comp);
             for i in 0..in_count {
                 focusable.push((comp.id, Some((i, true))));
             }

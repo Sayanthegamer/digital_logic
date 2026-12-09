@@ -21,6 +21,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // NAND 1: NAND(A, NAND0)
         Component {
@@ -28,6 +29,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // NAND 2: NAND(B, NAND0)
         Component {
@@ -35,6 +37,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // NAND 3: NAND(NAND1, NAND2) -> A XOR B
         Component {
@@ -42,6 +45,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // XOR(NAND3, Cin): gates 4..8
         // NAND 4: NAND(NAND3, Cin)
@@ -50,6 +54,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // NAND 5: NAND(NAND3, NAND4)
         Component {
@@ -57,6 +62,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // NAND 6: NAND(Cin, NAND4)
         Component {
@@ -64,6 +70,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // NAND 7: NAND(NAND5, NAND6) -> Sum
         Component {
@@ -71,6 +78,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
         // Cout: NAND(NAND0, NAND4)
         Component {
@@ -78,6 +86,7 @@ fn build_full_adder_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         },
     ];
 
@@ -296,24 +305,28 @@ fn build_d_latch_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 0
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 1
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 2: Q
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 3: Q_bar
     ];
 

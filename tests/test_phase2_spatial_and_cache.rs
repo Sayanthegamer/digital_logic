@@ -27,6 +27,7 @@ fn test_spatial_grid_scale_and_input_queries() {
                 clock_period: None,
                 color: None,
                 bus_width: None,
+                peripheral_cfg: None,
             });
             id += 1;
         }
@@ -106,6 +107,7 @@ fn test_incremental_wire_recompute_preserves_unaffected_wires() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
         editor.circuit.components.push(VisualComponent {
             id: base_id + 1,
@@ -117,6 +119,7 @@ fn test_incremental_wire_recompute_preserves_unaffected_wires() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
         editor.circuit.components.push(VisualComponent {
             id: base_id + 2,
@@ -128,6 +131,7 @@ fn test_incremental_wire_recompute_preserves_unaffected_wires() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
         editor.circuit.connections.push(VisualConnection {
             src_comp_id: base_id,
@@ -228,6 +232,7 @@ fn test_command_based_undo_redo_roundtrip() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     };
     editor.circuit.components.push(comp.clone());
     editor.push_undo_command(UndoCommand::AddComponent { comp: comp.clone() });

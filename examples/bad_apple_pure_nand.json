@@ -1,0 +1,4381 @@
+{
+  "library": [
+    {
+      "name": "NOT",
+      "inputs": 1,
+      "outputs": 1,
+      "input_names": [
+        "A"
+      ],
+      "output_names": [
+        "Y"
+      ],
+      "components": [
+        {
+          "component_type": "Nand",
+          "pos": [
+            0.0,
+            0.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "AND",
+      "inputs": 2,
+      "outputs": 1,
+      "input_names": [
+        "A",
+        "B"
+      ],
+      "output_names": [
+        "Y"
+      ],
+      "components": [
+        {
+          "component_type": "Nand",
+          "pos": [
+            0.0,
+            0.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            100.0,
+            0.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "XOR",
+      "inputs": 2,
+      "outputs": 1,
+      "input_names": [
+        "A",
+        "B"
+      ],
+      "output_names": [
+        "Y"
+      ],
+      "components": [
+        {
+          "component_type": "Nand",
+          "pos": [
+            0.0,
+            0.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            100.0,
+            -40.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            100.0,
+            40.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            200.0,
+            0.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "MUX2",
+      "inputs": 3,
+      "outputs": 1,
+      "input_names": [
+        "S",
+        "D0",
+        "D1"
+      ],
+      "output_names": [
+        "Y"
+      ],
+      "components": [
+        {
+          "component_type": "Nand",
+          "pos": [
+            0.0,
+            -60.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            100.0,
+            -40.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            100.0,
+            40.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            200.0,
+            0.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "MUX4",
+      "inputs": 6,
+      "outputs": 1,
+      "input_names": [
+        "S0",
+        "S1",
+        "D0",
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "output_names": [
+        "Y"
+      ],
+      "components": [
+        {
+          "component_type": {
+            "SubChip": 3
+          },
+          "pos": [
+            0.0,
+            -40.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 3
+          },
+          "pos": [
+            0.0,
+            40.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 3
+          },
+          "pos": [
+            140.0,
+            0.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 3
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 4
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 5
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "MUX16",
+      "inputs": 20,
+      "outputs": 1,
+      "input_names": [
+        "S0",
+        "S1",
+        "S2",
+        "S3",
+        "D0",
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "D5",
+        "D6",
+        "D7",
+        "D8",
+        "D9",
+        "D10",
+        "D11",
+        "D12",
+        "D13",
+        "D14",
+        "D15"
+      ],
+      "output_names": [
+        "Y"
+      ],
+      "components": [
+        {
+          "component_type": {
+            "SubChip": 4
+          },
+          "pos": [
+            0.0,
+            -150.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 4
+          },
+          "pos": [
+            0.0,
+            -50.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 4
+          },
+          "pos": [
+            0.0,
+            50.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 4
+          },
+          "pos": [
+            0.0,
+            150.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 4
+          },
+          "pos": [
+            180.0,
+            0.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 4
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 5
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 3
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 6
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 4
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 7
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 5
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 8
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 9
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 3
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 10
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 4
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 11
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 5
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 3
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 12
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 13
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 3
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 14
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 4
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 15
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 5
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 4
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 16
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 17
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 3
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 18
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 4
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 19
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 5
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 5
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 3
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 4,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "DFF_RST",
+      "inputs": 3,
+      "outputs": 1,
+      "input_names": [
+        "D",
+        "CLK",
+        "RST"
+      ],
+      "output_names": [
+        "Q"
+      ],
+      "components": [
+        {
+          "component_type": "Nand",
+          "pos": [
+            0.0,
+            -100.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            0.0,
+            100.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            80.0,
+            -60.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            80.0,
+            20.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            160.0,
+            -60.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 1
+          },
+          "pos": [
+            230.0,
+            -60.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            160.0,
+            20.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            310.0,
+            -60.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            310.0,
+            20.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            390.0,
+            -60.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 1
+          },
+          "pos": [
+            460.0,
+            -60.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": "Nand",
+          "pos": [
+            390.0,
+            20.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 6,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 4,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 5,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 5,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 6,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 5,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 6,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 5,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 7,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 7,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 6,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 8,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 8,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 7,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 9,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 11,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 9,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 9,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 10,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 10,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 8,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 11,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 10,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 11,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 10,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "COUNT4",
+      "inputs": 3,
+      "outputs": 5,
+      "input_names": [
+        "CLK",
+        "EN",
+        "RST"
+      ],
+      "output_names": [
+        "Q0",
+        "Q1",
+        "Q2",
+        "Q3",
+        "COUT"
+      ],
+      "components": [
+        {
+          "component_type": {
+            "SubChip": 6
+          },
+          "pos": [
+            200.0,
+            -150.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 6
+          },
+          "pos": [
+            200.0,
+            -50.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 6
+          },
+          "pos": [
+            200.0,
+            50.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 6
+          },
+          "pos": [
+            200.0,
+            150.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 2
+          },
+          "pos": [
+            100.0,
+            -150.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 2
+          },
+          "pos": [
+            100.0,
+            -50.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 2
+          },
+          "pos": [
+            100.0,
+            50.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 2
+          },
+          "pos": [
+            100.0,
+            150.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 1
+          },
+          "pos": [
+            0.0,
+            -100.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 1
+          },
+          "pos": [
+            0.0,
+            0.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 1
+          },
+          "pos": [
+            0.0,
+            100.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 1
+          },
+          "pos": [
+            0.0,
+            200.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 4,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 5,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 8,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 5,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 6,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 9,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 6,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 7,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 10,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 7,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 4,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 5,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 6,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 7,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 8,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 8,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 8,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 9,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 9,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 9,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 10,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 10,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 10,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 11,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 11,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 1
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 2
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 3,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 3
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 11,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "MUX32",
+      "inputs": 37,
+      "outputs": 1,
+      "input_names": [
+        "S0",
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "D0",
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "D5",
+        "D6",
+        "D7",
+        "D8",
+        "D9",
+        "D10",
+        "D11",
+        "D12",
+        "D13",
+        "D14",
+        "D15",
+        "D16",
+        "D17",
+        "D18",
+        "D19",
+        "D20",
+        "D21",
+        "D22",
+        "D23",
+        "D24",
+        "D25",
+        "D26",
+        "D27",
+        "D28",
+        "D29",
+        "D30",
+        "D31"
+      ],
+      "output_names": [
+        "Y"
+      ],
+      "components": [
+        {
+          "component_type": {
+            "SubChip": 5
+          },
+          "pos": [
+            0.0,
+            -80.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 5
+          },
+          "pos": [
+            0.0,
+            80.0
+          ],
+          "clock_period": null
+        },
+        {
+          "component_type": {
+            "SubChip": 3
+          },
+          "pos": [
+            180.0,
+            0.0
+          ],
+          "clock_period": null
+        }
+      ],
+      "connections": [
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 0
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 1
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 2
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 3
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 3
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 3
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 3
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 5
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 4
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 21
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 4
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 6
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 5
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 22
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 5
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 7
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 6
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 23
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 6
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 8
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 7
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 24
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 7
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 9
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 8
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 25
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 8
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 10
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 9
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 26
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 9
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 11
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 10
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 27
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 10
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 12
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 11
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 28
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 11
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 13
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 12
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 29
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 12
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 14
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 13
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 30
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 13
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 15
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 14
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 31
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 14
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 16
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 15
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 32
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 15
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 17
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 16
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 33
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 16
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 18
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 17
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 34
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 17
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 19
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 18
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 35
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 18
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 20
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 0,
+              "port_idx": 19
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 36
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 1,
+              "port_idx": 19
+            }
+          }
+        },
+        {
+          "source": {
+            "ChipInput": 4
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 0,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 1
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 1,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ComponentInput": {
+              "component_idx": 2,
+              "port_idx": 2
+            }
+          }
+        },
+        {
+          "source": {
+            "ComponentOutput": {
+              "component_idx": 2,
+              "port_idx": 0
+            }
+          },
+          "target": {
+            "ChipOutput": 0
+          }
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": 1,
+      "comp_type": "Clock",
+      "pos": [
+        -520.0,
+        -180.0
+      ],
+      "width": 72.0,
+      "height": 44.0,
+      "label": "PIXEL_CLK",
+      "clock_period": 2
+    },
+    {
+      "id": 2,
+      "comp_type": "Input",
+      "pos": [
+        -520.0,
+        -80.0
+      ],
+      "width": 72.0,
+      "height": 40.0,
+      "label": "RST",
+      "clock_period": null
+    },
+    {
+      "id": 3,
+      "comp_type": "Input",
+      "pos": [
+        -520.0,
+        20.0
+      ],
+      "width": 72.0,
+      "height": 40.0,
+      "label": "RUN (ON)",
+      "clock_period": null
+    },
+    {
+      "id": 4,
+      "comp_type": {
+        "SubChip": 0
+      },
+      "pos": [
+        -432.0,
+        -82.0
+      ],
+      "width": 68.0,
+      "height": 40.0,
+      "label": "RST_INV",
+      "clock_period": null
+    },
+    {
+      "id": 5,
+      "comp_type": "Nand",
+      "pos": [
+        -432.0,
+        -18.0
+      ],
+      "width": 68.0,
+      "height": 44.0,
+      "label": "RUN_RST",
+      "clock_period": null
+    },
+    {
+      "id": 10,
+      "comp_type": {
+        "SubChip": 7
+      },
+      "pos": [
+        -320.0,
+        -280.0
+      ],
+      "width": 110.0,
+      "height": 100.0,
+      "label": "CNT_0_3",
+      "clock_period": null
+    },
+    {
+      "id": 11,
+      "comp_type": {
+        "SubChip": 7
+      },
+      "pos": [
+        -320.0,
+        -155.0
+      ],
+      "width": 110.0,
+      "height": 100.0,
+      "label": "CNT_4_7",
+      "clock_period": null
+    },
+    {
+      "id": 12,
+      "comp_type": {
+        "SubChip": 7
+      },
+      "pos": [
+        -320.0,
+        -30.0
+      ],
+      "width": 110.0,
+      "height": 100.0,
+      "label": "CNT_8_11",
+      "clock_period": null
+    },
+    {
+      "id": 13,
+      "comp_type": {
+        "SubChip": 7
+      },
+      "pos": [
+        -320.0,
+        95.0
+      ],
+      "width": 110.0,
+      "height": 100.0,
+      "label": "CNT_12_15",
+      "clock_period": null
+    },
+    {
+      "id": 14,
+      "comp_type": {
+        "SubChip": 7
+      },
+      "pos": [
+        -320.0,
+        220.0
+      ],
+      "width": 110.0,
+      "height": 100.0,
+      "label": "CNT_16_19",
+      "clock_period": null
+    },
+    {
+      "id": 15,
+      "comp_type": {
+        "SubChip": 7
+      },
+      "pos": [
+        -320.0,
+        345.0
+      ],
+      "width": 110.0,
+      "height": 100.0,
+      "label": "CNT_20_23",
+      "clock_period": null
+    },
+    {
+      "id": 20,
+      "comp_type": "Rom",
+      "pos": [
+        -40.0,
+        -260.0
+      ],
+      "width": 150.0,
+      "height": 460.0,
+      "label": "BAD_APPLE_ROM",
+      "clock_period": null,
+      "peripheral_cfg": {
+        "Rom": {
+          "addr_bits": 20,
+          "data_bits": 16,
+          "data": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            31744,
+            0,
+            0,
+            0,
+            31744,
+            0,
+            0,
+            0,
+            31744,
+            0,
+            0,
+            0,
+            31744,
+            0,
+            0,
+            0,
+            31744,
+            0,
+            0,
+            0,
+            65504,
+            0,
+            0,
+            0,
+            65528,
+            3,
+            0,
+            0,
+            65532,
+            7,
+            0,
+            0,
+            65534,
+            15,
+            0,
+            0,
+            65535,
+            31,
+            0,
+            32768,
+            65535,
+            63,
+            0,
+            49152,
+            65535,
+            127,
+            0,
+            49152,
+            65535,
+            127,
+            0,
+            57344,
+            65535,
+            255,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            3,
+            0,
+            57344,
+            65535,
+            255,
+            0,
+            49152,
+            65535,
+            127,
+            0,
+            49152,
+            65535,
+            127,
+            0,
+            32768,
+            65535,
+            63,
+            0,
+            0,
+            65535,
+            31,
+            0,
+            0,
+            65534,
+            15,
+            0,
+            0,
+            65532,
+            7,
+            0,
+            0,
+            65528,
+            3,
+            0,
+            0,
+            65504,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            63488,
+            63,
+            0,
+            0,
+            65024,
+            255,
+            0,
+            0,
+            65280,
+            511,
+            0,
+            0,
+            65408,
+            1023,
+            0,
+            0,
+            65472,
+            2047,
+            0,
+            0,
+            65504,
+            4095,
+            0,
+            0,
+            65520,
+            8191,
+            0,
+            0,
+            65520,
+            8191,
+            0,
+            0,
+            65528,
+            16383,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            16383,
+            0,
+            0,
+            65520,
+            8191,
+            0,
+            0,
+            65520,
+            8191,
+            0,
+            0,
+            65504,
+            4095,
+            0,
+            0,
+            65472,
+            2047,
+            0,
+            0,
+            65408,
+            1023,
+            0,
+            0,
+            65280,
+            511,
+            0,
+            0,
+            65024,
+            255,
+            0,
+            0,
+            63488,
+            63,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1984,
+            0,
+            0,
+            0,
+            1984,
+            0,
+            0,
+            0,
+            1984,
+            0,
+            0,
+            0,
+            1984,
+            0,
+            0,
+            0,
+            1984,
+            0,
+            0,
+            0,
+            4094,
+            0,
+            0,
+            32768,
+            16383,
+            0,
+            0,
+            49152,
+            32767,
+            0,
+            0,
+            57344,
+            65535,
+            0,
+            0,
+            61440,
+            65535,
+            1,
+            0,
+            63488,
+            65535,
+            3,
+            0,
+            64512,
+            65535,
+            7,
+            0,
+            64512,
+            65535,
+            7,
+            0,
+            65024,
+            65535,
+            15,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            16383,
+            0,
+            0,
+            65024,
+            65535,
+            15,
+            0,
+            64512,
+            65535,
+            7,
+            0,
+            64512,
+            65535,
+            7,
+            0,
+            63488,
+            65535,
+            3,
+            0,
+            61440,
+            65535,
+            1,
+            0,
+            57344,
+            65535,
+            0,
+            0,
+            49152,
+            32767,
+            0,
+            0,
+            32768,
+            16383,
+            0,
+            0,
+            0,
+            4094,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            0,
+            31,
+            0,
+            0,
+            63488,
+            63,
+            0,
+            0,
+            65024,
+            255,
+            0,
+            0,
+            65280,
+            511,
+            0,
+            0,
+            65408,
+            1023,
+            0,
+            0,
+            65472,
+            2047,
+            0,
+            0,
+            65504,
+            4095,
+            0,
+            0,
+            65520,
+            8191,
+            0,
+            0,
+            65520,
+            8191,
+            0,
+            0,
+            65528,
+            16383,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            255,
+            0,
+            0,
+            65528,
+            16383,
+            0,
+            0,
+            65520,
+            8191,
+            0,
+            0,
+            65520,
+            8191,
+            0,
+            0,
+            65504,
+            4095,
+            0,
+            0,
+            65472,
+            2047,
+            0,
+            0,
+            65408,
+            1023,
+            0,
+            0,
+            65280,
+            511,
+            0,
+            0,
+            65024,
+            255,
+            0,
+            0,
+            63488,
+            63,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 21,
+      "comp_type": {
+        "SubChip": 5
+      },
+      "pos": [
+        220.0,
+        -220.0
+      ],
+      "width": 120.0,
+      "height": 360.0,
+      "label": "PIXEL_MUX16",
+      "clock_period": null
+    },
+    {
+      "id": 22,
+      "comp_type": {
+        "SubChip": 0
+      },
+      "pos": [
+        220.0,
+        200.0
+      ],
+      "width": 80.0,
+      "height": 44.0,
+      "label": "DISP_CLK_INV",
+      "clock_period": null
+    },
+    {
+      "id": 30,
+      "comp_type": "Display",
+      "pos": [
+        450.0,
+        -220.0
+      ],
+      "width": 300.0,
+      "height": 320.0,
+      "label": "BAD_APPLE_64x64",
+      "clock_period": null,
+      "peripheral_cfg": {
+        "Display": {
+          "width": 64,
+          "height": 64,
+          "color_mode": "Mono1Bit"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "src_comp_id": 2,
+      "src_port": 0,
+      "tgt_comp_id": 4,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 4,
+      "src_port": 0,
+      "tgt_comp_id": 5,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 3,
+      "src_port": 0,
+      "tgt_comp_id": 5,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 1,
+      "src_port": 0,
+      "tgt_comp_id": 10,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 5,
+      "src_port": 0,
+      "tgt_comp_id": 10,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 3,
+      "src_port": 0,
+      "tgt_comp_id": 10,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 1,
+      "src_port": 0,
+      "tgt_comp_id": 11,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 5,
+      "src_port": 0,
+      "tgt_comp_id": 11,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 4,
+      "tgt_comp_id": 11,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 1,
+      "src_port": 0,
+      "tgt_comp_id": 12,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 5,
+      "src_port": 0,
+      "tgt_comp_id": 12,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 4,
+      "tgt_comp_id": 12,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 1,
+      "src_port": 0,
+      "tgt_comp_id": 13,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 5,
+      "src_port": 0,
+      "tgt_comp_id": 13,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 4,
+      "tgt_comp_id": 13,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 1,
+      "src_port": 0,
+      "tgt_comp_id": 14,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 5,
+      "src_port": 0,
+      "tgt_comp_id": 14,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 13,
+      "src_port": 4,
+      "tgt_comp_id": 14,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 1,
+      "src_port": 0,
+      "tgt_comp_id": 15,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 5,
+      "src_port": 0,
+      "tgt_comp_id": 15,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 14,
+      "src_port": 4,
+      "tgt_comp_id": 15,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 0,
+      "tgt_comp_id": 20,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 1,
+      "tgt_comp_id": 20,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 2,
+      "tgt_comp_id": 20,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 3,
+      "tgt_comp_id": 20,
+      "tgt_port": 3
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 0,
+      "tgt_comp_id": 20,
+      "tgt_port": 4
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 1,
+      "tgt_comp_id": 20,
+      "tgt_port": 5
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 2,
+      "tgt_comp_id": 20,
+      "tgt_port": 6
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 3,
+      "tgt_comp_id": 20,
+      "tgt_port": 7
+    },
+    {
+      "src_comp_id": 13,
+      "src_port": 0,
+      "tgt_comp_id": 20,
+      "tgt_port": 8
+    },
+    {
+      "src_comp_id": 13,
+      "src_port": 1,
+      "tgt_comp_id": 20,
+      "tgt_port": 9
+    },
+    {
+      "src_comp_id": 13,
+      "src_port": 2,
+      "tgt_comp_id": 20,
+      "tgt_port": 10
+    },
+    {
+      "src_comp_id": 13,
+      "src_port": 3,
+      "tgt_comp_id": 20,
+      "tgt_port": 11
+    },
+    {
+      "src_comp_id": 14,
+      "src_port": 0,
+      "tgt_comp_id": 20,
+      "tgt_port": 12
+    },
+    {
+      "src_comp_id": 14,
+      "src_port": 1,
+      "tgt_comp_id": 20,
+      "tgt_port": 13
+    },
+    {
+      "src_comp_id": 14,
+      "src_port": 2,
+      "tgt_comp_id": 20,
+      "tgt_port": 14
+    },
+    {
+      "src_comp_id": 14,
+      "src_port": 3,
+      "tgt_comp_id": 20,
+      "tgt_port": 15
+    },
+    {
+      "src_comp_id": 15,
+      "src_port": 0,
+      "tgt_comp_id": 20,
+      "tgt_port": 16
+    },
+    {
+      "src_comp_id": 15,
+      "src_port": 1,
+      "tgt_comp_id": 20,
+      "tgt_port": 17
+    },
+    {
+      "src_comp_id": 15,
+      "src_port": 2,
+      "tgt_comp_id": 20,
+      "tgt_port": 18
+    },
+    {
+      "src_comp_id": 15,
+      "src_port": 3,
+      "tgt_comp_id": 20,
+      "tgt_port": 19
+    },
+    {
+      "src_comp_id": 3,
+      "src_port": 0,
+      "tgt_comp_id": 20,
+      "tgt_port": 20
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 0,
+      "tgt_comp_id": 21,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 1,
+      "tgt_comp_id": 21,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 2,
+      "tgt_comp_id": 21,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 3,
+      "tgt_comp_id": 21,
+      "tgt_port": 3
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 0,
+      "tgt_comp_id": 21,
+      "tgt_port": 4
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 1,
+      "tgt_comp_id": 21,
+      "tgt_port": 5
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 2,
+      "tgt_comp_id": 21,
+      "tgt_port": 6
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 3,
+      "tgt_comp_id": 21,
+      "tgt_port": 7
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 4,
+      "tgt_comp_id": 21,
+      "tgt_port": 8
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 5,
+      "tgt_comp_id": 21,
+      "tgt_port": 9
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 6,
+      "tgt_comp_id": 21,
+      "tgt_port": 10
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 7,
+      "tgt_comp_id": 21,
+      "tgt_port": 11
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 8,
+      "tgt_comp_id": 21,
+      "tgt_port": 12
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 9,
+      "tgt_comp_id": 21,
+      "tgt_port": 13
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 10,
+      "tgt_comp_id": 21,
+      "tgt_port": 14
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 11,
+      "tgt_comp_id": 21,
+      "tgt_port": 15
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 12,
+      "tgt_comp_id": 21,
+      "tgt_port": 16
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 13,
+      "tgt_comp_id": 21,
+      "tgt_port": 17
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 14,
+      "tgt_comp_id": 21,
+      "tgt_port": 18
+    },
+    {
+      "src_comp_id": 20,
+      "src_port": 15,
+      "tgt_comp_id": 21,
+      "tgt_port": 19
+    },
+    {
+      "src_comp_id": 1,
+      "src_port": 0,
+      "tgt_comp_id": 22,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 0,
+      "tgt_comp_id": 30,
+      "tgt_port": 0
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 1,
+      "tgt_comp_id": 30,
+      "tgt_port": 1
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 2,
+      "tgt_comp_id": 30,
+      "tgt_port": 2
+    },
+    {
+      "src_comp_id": 10,
+      "src_port": 3,
+      "tgt_comp_id": 30,
+      "tgt_port": 3
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 0,
+      "tgt_comp_id": 30,
+      "tgt_port": 4
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 1,
+      "tgt_comp_id": 30,
+      "tgt_port": 5
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 2,
+      "tgt_comp_id": 30,
+      "tgt_port": 6
+    },
+    {
+      "src_comp_id": 11,
+      "src_port": 3,
+      "tgt_comp_id": 30,
+      "tgt_port": 7
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 0,
+      "tgt_comp_id": 30,
+      "tgt_port": 8
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 1,
+      "tgt_comp_id": 30,
+      "tgt_port": 9
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 2,
+      "tgt_comp_id": 30,
+      "tgt_port": 10
+    },
+    {
+      "src_comp_id": 12,
+      "src_port": 3,
+      "tgt_comp_id": 30,
+      "tgt_port": 11
+    },
+    {
+      "src_comp_id": 21,
+      "src_port": 0,
+      "tgt_comp_id": 30,
+      "tgt_port": 12
+    },
+    {
+      "src_comp_id": 3,
+      "src_port": 0,
+      "tgt_comp_id": 30,
+      "tgt_port": 13
+    },
+    {
+      "src_comp_id": 22,
+      "src_port": 0,
+      "tgt_comp_id": 30,
+      "tgt_port": 14
+    },
+    {
+      "src_comp_id": 2,
+      "src_port": 0,
+      "tgt_comp_id": 30,
+      "tgt_port": 15
+    }
+  ],
+  "next_component_id": 31,
+  "annotations": [
+    {
+      "text": "PURE-NAND BAD APPLE PLAYER (100% NAND GATES + 20-BIT ROM + 64x64 DISPLAY)",
+      "pos": [
+        -520.0,
+        -350.0
+      ]
+    },
+    {
+      "text": "1) Turn RUN (ON) = HIGH  2) Switch top-bar 'Turbo: Off' -> 'Turbo JIT'  3) Set Speed = MAX  4) Load examples/bad_apple_demo.bin into ROM",
+      "pos": [
+        -520.0,
+        -320.0
+      ]
+    }
+  ],
+  "color_overrides": {
+    "component_colors": {},
+    "connection_colors": {}
+  },
+  "wire_nudges": []
+}

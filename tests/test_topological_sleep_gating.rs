@@ -15,24 +15,28 @@ fn build_unnamed_dlatch_blueprint() -> ChipBlueprint {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // NAND 0
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // NAND 1
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // NAND 2 (Q)
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // NAND 3 (Q_bar)
     ];
 
@@ -163,6 +167,7 @@ fn test_unnamed_multibit_register_from_subchips() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         })
         .collect::<Vec<_>>();
 
@@ -242,6 +247,7 @@ fn test_combinational_adder_immunity() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         })
         .collect::<Vec<_>>();
 
@@ -474,42 +480,49 @@ fn test_unnamed_subchip_simulation_activity_gating() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 0
         Component {
             component_type: ComponentType::SubChip(0),
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 1
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 2: NOT(Addr)
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 3: nand_cs0
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 4: CS0
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 5: nand_cs1
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 6: CS1
     ];
 

@@ -41,6 +41,9 @@ impl GlobalLibrary {
                     format!("{:?}", other).hash(&mut hasher);
                 }
             }
+            comp.bus_width.hash(&mut hasher);
+            comp.clock_period.hash(&mut hasher);
+            comp.peripheral_cfg.hash(&mut hasher);
         }
         for conn in &bp.connections {
             format!("{:?}{:?}", conn.source, conn.target).hash(&mut hasher);

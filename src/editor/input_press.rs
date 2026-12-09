@@ -213,21 +213,21 @@ impl Editor {
         if !clicked_something && let Some(tool) = self.canvas.selected_tool {
             match tool {
                 ActiveTool::PlaceComponent(comp_type) => {
-                    let (inputs, outputs) = self.get_component_ports_count(comp_type);
-                    let max_ports = inputs.max(outputs);
-                    let mut height = 40.0 + (max_ports as f32 * 16.0);
-                    let mut width = match comp_type {
-                        ComponentType::SubChip(_) => 100.0,
-                        ComponentType::BusJoiner | ComponentType::BusSplitter => 50.0,
-                        _ => 70.0,
+                    let peripheral_cfg = crate::engine::PeripheralConfig::default_for(comp_type);
+                    let bus_width = match comp_type {
+                        ComponentType::BusJoiner | ComponentType::BusSplitter => Some(4),
+                        _ => None,
                     };
-
-                    if comp_type == ComponentType::Junction {
-                        width = 12.0;
-                        height = 12.0;
-                    }
+                    let (mut width, height) = self.get_component_dimensions_full(
+                        comp_type,
+                        bus_width,
+                        peripheral_cfg.as_ref(),
+                    );
 
                     let label = self.get_component_label(comp_type);
+                    if matches!(comp_type, ComponentType::Input | ComponentType::Output) {
+                        width = width.max(Self::io_capsule_width(&label));
+                    }
 
                     let new_id = self.circuit.next_component_id;
                     let target_pos = mouse_pos_world - Vec2::new(width / 2.0, height / 2.0);
@@ -243,10 +243,6 @@ impl Editor {
                         ComponentType::Clock => Some(20),
                         _ => None,
                     };
-                    let bus_width = match comp_type {
-                        ComponentType::BusJoiner | ComponentType::BusSplitter => Some(4),
-                        _ => None,
-                    };
 
                     let new_comp = VisualComponent {
                         id: new_id,
@@ -258,6 +254,7 @@ impl Editor {
                         clock_period,
                         bus_width,
                         color: None,
+                        peripheral_cfg,
                     };
                     self.circuit.components.push(new_comp.clone());
                     self.push_undo_command(crate::editor::state::UndoCommand::AddComponent {

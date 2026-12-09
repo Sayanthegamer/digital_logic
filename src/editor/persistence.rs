@@ -101,7 +101,9 @@ impl Editor {
 
                 // Import project-local chips into the global library and get index mapping
                 let index_map = self.global_library.import_from_project(&project.library);
-                global_library::save_global_library(&self.global_library);
+                if self.ui.persist_global_library {
+                    global_library::save_global_library(&self.global_library);
+                }
 
                 // Rebuild engine library from global library
                 self.engine.library = self.global_library.to_flat_list();
@@ -139,8 +141,14 @@ impl Editor {
                 *self.canvas.inspection_cache.borrow_mut() = None;
                 self.history.undo_stack.clear();
                 self.history.redo_stack.clear();
+                self.history.undo_revisions.clear();
+                self.history.redo_revisions.clear();
+                self.history.stashed_main_revisions = None;
                 self.ui.chip_name_input = "MY_CHIP".to_string();
                 self.ui.opened_blueprint_hash = None;
+                self.ui.opened_blueprint_revision = None;
+                self.ui.opened_blueprint_name = None;
+                self.ui.stashed_main_revision = None;
                 self.ui.show_context_menu = None;
 
                 // Clear previous simulator states before compiling a freshly loaded project
@@ -153,6 +161,7 @@ impl Editor {
                 self.engine.active_clocks.clear();
                 self.engine.pinned_probes.clear();
                 self.engine.local_probe_history.clear();
+                self.engine.peripheral_reset_pending = true;
                 self.compile();
                 crate::editor::layout::resolve_horizontal_overlaps(
                     &mut self.circuit.components,

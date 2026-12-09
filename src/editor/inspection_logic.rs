@@ -344,9 +344,24 @@ impl Editor {
                         };
                         self.trace_local_driver_visited(&in_node, blueprint, path, visited)
                     }
-                    ComponentType::Input | ComponentType::Output | ComponentType::SevenSegment => {
-                        OutputSource::Floating
+                    ComponentType::Rom | ComponentType::Ram | ComponentType::Keyboard => {
+                        if let Some(outputs) = self
+                            .engine
+                            .instance_tree
+                            .get_instance(path, *component_idx)
+                            .map(|node| &node.outputs)
+                            && *port_idx < outputs.len()
+                        {
+                            outputs[*port_idx]
+                        } else {
+                            OutputSource::Floating
+                        }
                     }
+                    ComponentType::Input
+                    | ComponentType::Output
+                    | ComponentType::SevenSegment
+                    | ComponentType::Display
+                    | ComponentType::Uart => OutputSource::Floating,
                 }
             }
             TraceNode::CompInput {
@@ -494,7 +509,11 @@ impl Editor {
         // Build full VisualComponents for internal blueprint blocks so width/height match Main Canvas identically
         let mut internal_comps = Vec::with_capacity(blueprint.components.len());
         for (i, c) in blueprint.components.iter().enumerate() {
-            let (w, h) = self.get_component_dimensions_with_width(c.component_type, c.bus_width);
+            let (w, h) = self.get_component_dimensions_full(
+                c.component_type,
+                c.bus_width,
+                c.peripheral_cfg.as_ref(),
+            );
             internal_comps.push(VisualComponent {
                 id: 10_000 + i,
                 comp_type: c.component_type,
@@ -505,6 +524,7 @@ impl Editor {
                 clock_period: c.clock_period,
                 bus_width: c.bus_width,
                 color: None,
+                peripheral_cfg: c.peripheral_cfg.clone(),
             });
         }
 
@@ -571,7 +591,7 @@ impl Editor {
 
         let comp_port_counts: Vec<(usize, usize)> = internal_comps
             .iter()
-            .map(|vc| self.get_component_ports_count_with_width(vc.comp_type, vc.bus_width))
+            .map(|vc| self.get_component_ports_count_for(vc))
             .collect();
 
         for conn in &blueprint.connections {

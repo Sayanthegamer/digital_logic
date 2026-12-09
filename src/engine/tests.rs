@@ -258,12 +258,14 @@ fn test_compilation_and_nesting() {
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 0
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 1
             ],
             connections: vec![
@@ -323,18 +325,21 @@ fn test_compilation_and_nesting() {
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 0: A inverter
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 1: B inverter
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 2: NAND combination
             ],
             connections: vec![
@@ -408,18 +413,21 @@ fn test_compilation_and_nesting() {
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 0: OR
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 1: Nand
                 Component {
                     component_type: ComponentType::SubChip(0),
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 2: AND
             ],
             connections: vec![
@@ -506,12 +514,14 @@ fn test_compilation_and_nesting() {
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 0: inverter
                 Component {
                     component_type: ComponentType::SubChip(3),
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 1: PassThrough
             ],
             connections: vec![
@@ -645,6 +655,7 @@ fn test_serialization() {
             pos: (10.0, 20.0),
             clock_period: Some(50),
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![Connection {
             source: SourcePort::ComponentOutput {
@@ -677,6 +688,7 @@ fn test_multi_domain_clocks() {
             pos: (0.0, 0.0),
             clock_period: Some(10),
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![Connection {
             source: SourcePort::ComponentOutput {
@@ -743,6 +755,7 @@ fn test_invalid_nested_component_compile_error() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![],
         },
@@ -757,6 +770,7 @@ fn test_invalid_nested_component_compile_error() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![],
         },
@@ -800,6 +814,7 @@ fn test_recursive_chip_compilation_cycle() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![],
     }];
@@ -829,6 +844,7 @@ fn test_nested_subchip_inspection_logic() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![
             Connection {
@@ -868,6 +884,7 @@ fn test_nested_subchip_inspection_logic() {
             pos: (50.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![
             Connection {
@@ -913,6 +930,7 @@ fn test_seven_segment_8th_input_port_compiles() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: (0..8)
             .map(|i| Connection {
@@ -989,12 +1007,14 @@ fn test_subchip_multiple_tristate_drivers_resolve() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
             Component {
                 component_type: ComponentType::TriStateBuffer,
                 pos: (0.0, 50.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
         ],
         connections: vec![
@@ -1322,6 +1342,7 @@ fn test_static_validate_library_catches_cycles_and_bad_ports() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![],
         },
@@ -1336,6 +1357,7 @@ fn test_static_validate_library_catches_cycles_and_bad_ports() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![],
         },
@@ -1357,6 +1379,7 @@ fn test_static_validate_library_catches_cycles_and_bad_ports() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![
                 Connection {
@@ -1393,6 +1416,7 @@ fn test_static_validate_library_catches_cycles_and_bad_ports() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![],
         },

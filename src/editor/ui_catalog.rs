@@ -17,6 +17,11 @@ enum ToolGlyph {
     SevenSeg,
     TextNote,
     Chip,
+    Rom,
+    Ram,
+    Display,
+    Keyboard,
+    Uart,
 }
 
 fn paint_tool_glyph(
@@ -149,6 +154,86 @@ fn paint_tool_glyph(
             painter.rect_stroke(rect.shrink(2.5), 2.5, stroke, egui::StrokeKind::Middle);
             painter.circle_filled(egui::pos2(cx, rect.top() + 3.0), 1.6, accent);
         }
+        ToolGlyph::Rom => {
+            let body = rect.shrink2(egui::vec2(3.0, 2.0));
+            painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Middle);
+            for i in 0..3 {
+                let y = body.top() + 3.5 + i as f32 * 3.5;
+                painter.line_segment(
+                    [
+                        egui::pos2(body.left() + 3.0, y),
+                        egui::pos2(body.right() - 3.0, y),
+                    ],
+                    egui::Stroke::new(1.1, accent),
+                );
+            }
+        }
+        ToolGlyph::Ram => {
+            let body = rect.shrink2(egui::vec2(2.5, 2.5));
+            painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Middle);
+            for i in 0..3 {
+                let x = body.left() + 3.0 + i as f32 * 3.5;
+                painter.line_segment(
+                    [
+                        egui::pos2(x, body.top() + 2.5),
+                        egui::pos2(x, body.bottom() - 2.5),
+                    ],
+                    egui::Stroke::new(1.2, accent),
+                );
+            }
+        }
+        ToolGlyph::Display => {
+            let screen = rect.shrink2(egui::vec2(2.0, 3.0));
+            painter.rect_stroke(screen, 2.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_filled(screen.shrink(3.0), 1.0, accent.gamma_multiply(0.35));
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 3.5, rect.bottom() - 1.5),
+                    egui::pos2(cx + 3.5, rect.bottom() - 1.5),
+                ],
+                stroke,
+            );
+        }
+        ToolGlyph::Keyboard => {
+            let kb = rect.shrink2(egui::vec2(1.5, 4.0));
+            painter.rect_stroke(kb, 2.0, stroke, egui::StrokeKind::Middle);
+            for r in 0..2 {
+                for c in 0..3 {
+                    let kx = kb.left() + 3.0 + c as f32 * 3.5;
+                    let ky = kb.top() + 3.0 + r as f32 * 3.5;
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(egui::pos2(kx, ky), egui::vec2(2.2, 2.2)),
+                        0.5,
+                        accent,
+                    );
+                }
+            }
+        }
+        ToolGlyph::Uart => {
+            let term = rect.shrink2(egui::vec2(2.0, 3.0));
+            painter.rect_stroke(term, 2.0, stroke, egui::StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    egui::pos2(term.left() + 3.0, cy - 2.0),
+                    egui::pos2(cx - 1.0, cy),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 1.0, cy),
+                    egui::pos2(term.left() + 3.0, cy + 2.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(cx + 1.0, cy + 2.0),
+                    egui::pos2(term.right() - 3.0, cy + 2.0),
+                ],
+                stroke,
+            );
+        }
     }
 }
 
@@ -175,13 +260,28 @@ fn draw_tool_card(
     } else {
         theme::BORDER_SUBTLE.egui()
     };
-    ui.painter().rect_filled(rect, 5.0, bg);
+    ui.painter().rect_filled(rect, 6.0, bg);
     ui.painter().rect_stroke(
         rect,
-        5.0,
+        6.0,
         egui::Stroke::new(1.0, border),
         egui::StrokeKind::Middle,
     );
+    if selected || resp.hovered() {
+        let strip = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 1.5, rect.top() + 5.0),
+            egui::vec2(2.5, (rect.height() - 10.0).max(4.0)),
+        );
+        ui.painter().rect_filled(
+            strip,
+            1.2,
+            if selected {
+                accent
+            } else {
+                accent.gamma_multiply(0.75)
+            },
+        );
+    }
 
     let icon_rect = egui::Rect::from_min_size(
         egui::pos2(rect.left() + 6.0, rect.top() + 5.0),
@@ -373,6 +473,63 @@ impl Editor {
                 });
             });
 
+        ui.add_space(4.0);
+
+        egui::CollapsingHeader::new("Peripherals & Memory")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let periph_items = [
+                        (
+                            "ROM",
+                            ComponentType::Rom,
+                            ToolGlyph::Rom,
+                            theme::COMP_ROM.egui(),
+                        ),
+                        (
+                            "RAM",
+                            ComponentType::Ram,
+                            ToolGlyph::Ram,
+                            theme::COMP_RAM.egui(),
+                        ),
+                        (
+                            "Pixel Display",
+                            ComponentType::Display,
+                            ToolGlyph::Display,
+                            theme::COMP_DISPLAY.egui(),
+                        ),
+                        (
+                            "Keyboard",
+                            ComponentType::Keyboard,
+                            ToolGlyph::Keyboard,
+                            theme::COMP_KEYBOARD.egui(),
+                        ),
+                        (
+                            "UART Console",
+                            ComponentType::Uart,
+                            ToolGlyph::Uart,
+                            theme::COMP_UART.egui(),
+                        ),
+                    ];
+                    for (name, ct, glyph, accent) in periph_items {
+                        if (search.is_empty() || name.to_lowercase().contains(&search))
+                            && draw_tool_card(
+                                ui,
+                                self.canvas.selected_tool
+                                    == Some(super::types::ActiveTool::PlaceComponent(ct)),
+                                name,
+                                glyph,
+                                accent,
+                            )
+                            .clicked()
+                        {
+                            place(self, ct);
+                        }
+                    }
+                });
+            });
+
         ui.add_space(5.0);
 
         // Show ungrouped chips
@@ -406,7 +563,7 @@ impl Editor {
                                         is_sel,
                                         &bp.name,
                                         ToolGlyph::Chip,
-                                        theme::COMP_SUBCHIP.egui(),
+                                        theme::subchip_accent_color(&bp.name).egui(),
                                     );
 
                                     response = response.interact(egui::Sense::drag());
@@ -511,7 +668,7 @@ impl Editor {
                                         is_sel,
                                         &bp.name,
                                         ToolGlyph::Chip,
-                                        theme::COMP_SUBCHIP.egui(),
+                                        theme::subchip_accent_color(&bp.name).egui(),
                                     );
 
                                     response = response.interact(egui::Sense::drag());
@@ -618,7 +775,7 @@ impl Editor {
                                 self.remap_library_chip(from, to);
                             }
                         } else {
-                            ui.weak("No custom chips created.");
+                            self.draw_empty_custom_chips_section(ui);
                         }
                     });
                 });
@@ -626,8 +783,20 @@ impl Editor {
             egui::CollapsingHeader::new("Custom Chips")
                 .default_open(true)
                 .show(ui, |ui| {
-                    ui.weak("No custom chips created.");
+                    self.draw_empty_custom_chips_section(ui);
                 });
+        }
+    }
+
+    fn draw_empty_custom_chips_section(&mut self, ui: &mut egui::Ui) {
+        ui.weak("No custom chips yet (Pure-NAND mode).");
+        ui.add_space(4.0);
+        if ui
+            .button("Import Starter Gates (NAND-built)")
+            .on_hover_text("Load AND, OR, XOR, NOT, NOR, and XNOR built from pure NAND gates")
+            .clicked()
+        {
+            self.import_starter_gates();
         }
     }
 }

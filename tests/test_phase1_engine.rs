@@ -19,24 +19,28 @@ fn build_xor_bp() -> ChipBlueprint {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
             Component {
                 component_type: ComponentType::Nand,
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
             Component {
                 component_type: ComponentType::Nand,
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
             Component {
                 component_type: ComponentType::Nand,
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
         ],
         connections: vec![
@@ -158,6 +162,7 @@ fn test_arithmetic_subchip_offset_and_recursive_template_cache() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             })
             .collect();
         let conns = vec![
@@ -399,6 +404,39 @@ fn test_simulation_worker_ticks_and_edge_skipping() {
 }
 
 #[test]
+fn test_simulation_worker_idle_while_playing_does_not_spin_counter() {
+    let mut sim = Simulator::new();
+    let in_a = sim.add_gate(GateType::Input);
+    let gate = sim.add_gate(GateType::Nand);
+    let out = sim.add_gate(GateType::Output);
+    sim.connect(in_a, gate, 0);
+    sim.connect(in_a, gate, 1);
+    sim.connect(gate, out, 0);
+    sim.calculate_depths();
+    sim.set_input(in_a, true);
+    sim.settle().unwrap();
+
+    let worker = SimulationWorker::spawn(None);
+    worker.send(SimCommand::ReplaceSimulator {
+        simulator: Box::new(sim),
+        clocks: Vec::new(),
+        probes: vec![out],
+    });
+    worker.send(SimCommand::SetPlaying(true));
+
+    // Give worker thread ample time; without clocks or pending events it must stay idle at tick 0
+    std::thread::sleep(Duration::from_millis(120));
+    let snap_counter = worker.latest_snapshot().map(|s| s.sim_tick_counter);
+    worker.shutdown();
+
+    assert_eq!(
+        snap_counter.unwrap_or(0),
+        0,
+        "SimulationWorker must not spin sim_tick_counter when playing with zero clocks and zero pending events"
+    );
+}
+
+#[test]
 fn test_incremental_subchip_deletion_via_free_list() {
     use logic_simulator::editor::Editor;
     use logic_simulator::editor::types::{VisualComponent, VisualConnection};
@@ -420,6 +458,7 @@ fn test_incremental_subchip_deletion_via_free_list() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -431,6 +470,7 @@ fn test_incremental_subchip_deletion_via_free_list() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     for i in 0..6usize {
         editor.circuit.components.push(VisualComponent {
@@ -443,6 +483,7 @@ fn test_incremental_subchip_deletion_via_free_list() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
         editor.circuit.connections.push(VisualConnection {
             src_comp_id: 1,
@@ -467,6 +508,7 @@ fn test_incremental_subchip_deletion_via_free_list() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 10,
@@ -505,6 +547,7 @@ fn test_incremental_subchip_deletion_via_free_list() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 1,

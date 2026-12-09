@@ -1,6 +1,6 @@
 [package]
 name = "logic_simulator"
-version = "3.4.0"
+version = "3.5.0"
 edition = "2024"
 
 
@@ -14,6 +14,16 @@ name = "logic_simulator_bin"
 path = "src/main.rs"
 
 
+[features]
+default = ["jit"]
+jit = [
+    "dep:cranelift-codegen",
+    "dep:cranelift-frontend",
+    "dep:cranelift-jit",
+    "dep:cranelift-module",
+    "dep:cranelift-native",
+]
+
 [dependencies]
 eframe = "0.31"
 egui = "0.31"
@@ -22,6 +32,11 @@ serde_json = "1.0"
 slab = "0.4.9"
 rayon = "1.10"
 fixedbitset = "0.5"
+cranelift-codegen = { version = "0.116", optional = true }
+cranelift-frontend = { version = "0.116", optional = true }
+cranelift-jit = { version = "0.116", optional = true }
+cranelift-module = { version = "0.116", optional = true }
+cranelift-native = { version = "0.116", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = { version = "0.15", default-features = false, features = ["gtk3", "async-std"] }

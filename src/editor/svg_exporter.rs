@@ -185,8 +185,7 @@ impl Editor {
                 theme_color.to_hex()
             };
 
-            let (inputs_count, outputs_count) =
-                self.get_component_ports_count_with_width(comp.comp_type, Some(comp.bus_width()));
+            let (inputs_count, outputs_count) = self.get_component_ports_count_for(comp);
 
             match comp.comp_type {
                 ComponentType::Nand => {

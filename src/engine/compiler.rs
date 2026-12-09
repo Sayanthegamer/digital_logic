@@ -1,3 +1,4 @@
+use super::peripherals::{PeripheralConfig, PeripheralDevice};
 use super::simulator::Simulator;
 use super::sleep::SleepDomain;
 use super::types::*;
@@ -66,6 +67,35 @@ pub fn find_gating_input_with_polarity(
     library: &[ChipBlueprint],
 ) -> Option<(usize, bool)> {
     if blueprint.inputs == 0 {
+        return None;
+    }
+
+    // Chips exposing an asynchronous reset/clear input cannot safely hibernate under a single
+    // enable/gating sleep domain, because resets must propagate even while EN/CE is inactive.
+    let has_async_reset = blueprint.input_names.iter().any(|name| {
+        matches!(
+            name.trim().to_ascii_lowercase().as_str(),
+            "rst"
+                | "rst_n"
+                | "/rst"
+                | "n_rst"
+                | "nrst"
+                | "reset"
+                | "reset_n"
+                | "/reset"
+                | "n_reset"
+                | "nreset"
+                | "clr"
+                | "clr_n"
+                | "/clr"
+                | "n_clr"
+                | "nclr"
+                | "clear"
+                | "clear_n"
+                | "/clear"
+        )
+    });
+    if has_async_reset {
         return None;
     }
 
@@ -482,7 +512,9 @@ impl<'a> CompilerContext<'a> {
                 } => {
                     let component = &self.blueprint.components[component_idx];
                     match &component.component_type {
-                        ComponentType::SevenSegment => {}
+                        ComponentType::SevenSegment
+                        | ComponentType::Display
+                        | ComponentType::Uart => {}
                         ComponentType::Nand
                         | ComponentType::Clock
                         | ComponentType::TriStateBuffer => {
@@ -496,7 +528,10 @@ impl<'a> CompilerContext<'a> {
                         ComponentType::SubChip(_)
                         | ComponentType::Junction
                         | ComponentType::BusJoiner
-                        | ComponentType::BusSplitter => {
+                        | ComponentType::BusSplitter
+                        | ComponentType::Rom
+                        | ComponentType::Ram
+                        | ComponentType::Keyboard => {
                             let (_, ref outputs) = self.component_ports[component_idx];
                             if port_idx < outputs.len() {
                                 match outputs[port_idx] {
@@ -596,8 +631,7 @@ impl Simulator {
                             ));
                         }
                         let comp = &blueprint.components[component_idx];
-                        let (_, out_ports) =
-                            comp.component_type.get_port_counts(comp.bus_width, library);
+                        let (_, out_ports) = comp.port_counts(library);
                         if port_idx >= out_ports {
                             return Err(format!("Invalid source port index {}", port_idx));
                         }
@@ -621,8 +655,7 @@ impl Simulator {
                             ));
                         }
                         let comp = &blueprint.components[component_idx];
-                        let (in_ports, _) =
-                            comp.component_type.get_port_counts(comp.bus_width, library);
+                        let (in_ports, _) = comp.port_counts(library);
                         if port_idx >= in_ports {
                             return Err(format!("Invalid target port index {}", port_idx));
                         }
@@ -771,6 +804,27 @@ impl Simulator {
                     }
                     component_ports.push((inputs, vec![]));
                 }
+                ComponentType::Rom
+                | ComponentType::Ram
+                | ComponentType::Display
+                | ComponentType::Keyboard
+                | ComponentType::Uart => {
+                    let cfg = component
+                        .peripheral_cfg
+                        .clone()
+                        .or_else(|| PeripheralConfig::default_for(component.component_type))
+                        .expect("peripheral config");
+                    let p_idx = self.register_peripheral(comp_idx, &cfg);
+                    let p = &self.peripherals[p_idx];
+                    let ins: Vec<Vec<(usize, u8)>> =
+                        p.input_gates.iter().map(|&g| vec![(g, 0)]).collect();
+                    let outs: Vec<OutputSource> = p
+                        .output_gates
+                        .iter()
+                        .map(|&g| OutputSource::DrivenByGate(g))
+                        .collect();
+                    component_ports.push((ins, outs));
+                }
                 ComponentType::SubChip(sub_idx) => {
                     let start_gate_idx = self.nodes.len();
                     let (sub_interface, sub_tree) = self.instantiate_chip_with_mapping(
@@ -884,9 +938,7 @@ impl Simulator {
 
         let mut inputs = vec![Vec::new(); blueprint.inputs];
         for (comp_idx, component) in blueprint.components.iter().enumerate() {
-            let (input_ports_count, _) = component
-                .component_type
-                .get_port_counts(component.bus_width, library);
+            let (input_ports_count, _) = component.port_counts(library);
 
             for port_idx in 0..input_ports_count {
                 let start_node = TraceNode::CompInput {
@@ -970,7 +1022,8 @@ pub struct SubchipTemplate {
     pub relative_clocks: Vec<(usize, usize)>, // (local_gate_idx, period)
     pub sleep_domains: Vec<(usize, bool, Vec<usize>, Vec<usize>)>, // (local_ctrl, active_high, local_gates, local_latches)
     pub lut_specs: Vec<(usize, u8, std::sync::Arc<Vec<u8>>)>, // (local_gate_idx, num_inputs, 4-state table)
-    pub leaf_gate_offsets: Vec<Option<usize>>,                // indexed by blueprint component_idx
+    pub relative_peripherals: Vec<(usize, PeripheralConfig, Vec<usize>, Vec<usize>)>, // (comp_idx, cfg, local_in, local_out)
+    pub leaf_gate_offsets: Vec<Option<usize>>, // indexed by blueprint component_idx
     pub child_offsets: Vec<Option<(usize, usize)>>, // indexed by blueprint component_idx -> (sub_bp_idx, local_base_offset)
 }
 
@@ -1091,6 +1144,25 @@ impl SubchipTemplate {
             sim.register_sleep_domain(domain);
         }
 
+        // 4b. Offset peripherals
+        for (comp_idx, cfg, local_ins, local_outs) in &self.relative_peripherals {
+            let in_gates: Vec<usize> = local_ins.iter().map(|&g| map_idx(g)).collect();
+            let out_gates: Vec<usize> = local_outs.iter().map(|&g| map_idx(g)).collect();
+            let p_idx = sim.peripherals.len();
+            sim.peripherals.push(PeripheralDevice::from_config(
+                *comp_idx, cfg, in_gates, out_gates,
+            ));
+            for &g in &sim.peripherals[p_idx].output_gates {
+                if matches!(
+                    cfg,
+                    PeripheralConfig::Rom { .. } | PeripheralConfig::Ram { .. }
+                ) {
+                    sim.nodes.states[g] = 0b00;
+                }
+            }
+            sim.rebuild_peripheral_trigger_gates();
+        }
+
         // 5. Offset interface
         let mut interface = self.interface.clone();
         for targets in &mut interface.inputs {
@@ -1151,7 +1223,12 @@ fn is_lut6_collapsible(bp_idx: usize, library: &[ChipBlueprint]) -> bool {
                 | ComponentType::TriStateBuffer
                 | ComponentType::SevenSegment
                 | ComponentType::Input
-                | ComponentType::Output => return false,
+                | ComponentType::Output
+                | ComponentType::Rom
+                | ComponentType::Ram
+                | ComponentType::Display
+                | ComponentType::Keyboard
+                | ComponentType::Uart => return false,
                 ComponentType::SubChip(sub_idx) => stack.push(sub_idx),
                 _ => {}
             }
@@ -1283,6 +1360,7 @@ fn compile_lut6_supergate_template(
         relative_clocks: Vec::new(),
         sleep_domains: Vec::new(),
         lut_specs,
+        relative_peripherals: Vec::new(),
         leaf_gate_offsets: vec![None; blueprint.components.len()],
         child_offsets: vec![None; blueprint.components.len()],
     })
@@ -1323,7 +1401,7 @@ pub fn compile_subchip_template_with_options(
                     return Err(format!("Invalid source component index {}", component_idx));
                 }
                 let comp = &blueprint.components[component_idx];
-                let (_, out_ports) = comp.component_type.get_port_counts(comp.bus_width, library);
+                let (_, out_ports) = comp.port_counts(library);
                 if port_idx >= out_ports {
                     return Err(format!("Invalid source port index {}", port_idx));
                 }
@@ -1343,7 +1421,7 @@ pub fn compile_subchip_template_with_options(
                     return Err(format!("Invalid target component index {}", component_idx));
                 }
                 let comp = &blueprint.components[component_idx];
-                let (in_ports, _) = comp.component_type.get_port_counts(comp.bus_width, library);
+                let (in_ports, _) = comp.port_counts(library);
                 if port_idx >= in_ports {
                     return Err(format!("Invalid target port index {}", port_idx));
                 }
@@ -1371,6 +1449,7 @@ pub fn compile_subchip_template_with_options(
     let mut leaf_gate_offsets = vec![None; blueprint.components.len()];
     let mut child_offsets = vec![None; blueprint.components.len()];
     let mut subchip_sleep_info = Vec::new();
+    let mut relative_peripherals = Vec::new();
 
     for (comp_idx, component) in blueprint.components.iter().enumerate() {
         match &component.component_type {
@@ -1418,6 +1497,33 @@ pub fn compile_subchip_template_with_options(
                 }
                 component_ports.push((ins, vec![]));
             }
+            ComponentType::Rom
+            | ComponentType::Ram
+            | ComponentType::Display
+            | ComponentType::Keyboard
+            | ComponentType::Uart => {
+                let cfg = component
+                    .peripheral_cfg
+                    .clone()
+                    .or_else(|| PeripheralConfig::default_for(component.component_type))
+                    .expect("peripheral config");
+                let p_idx = scratch_sim.register_peripheral(comp_idx, &cfg);
+                let p = &scratch_sim.peripherals[p_idx];
+                let ins: Vec<Vec<(usize, u8)>> =
+                    p.input_gates.iter().map(|&g| vec![(g, 0)]).collect();
+                let outs: Vec<OutputSource> = p
+                    .output_gates
+                    .iter()
+                    .map(|&g| OutputSource::DrivenByGate(g))
+                    .collect();
+                relative_peripherals.push((
+                    comp_idx,
+                    cfg,
+                    p.input_gates.clone(),
+                    p.output_gates.clone(),
+                ));
+                component_ports.push((ins, outs));
+            }
             ComponentType::SubChip(sub_idx) => {
                 let child_tmpl = cache.get(sub_idx).ok_or_else(|| {
                     format!("Missing compiled child template for index {}", sub_idx)
@@ -1427,6 +1533,14 @@ pub fn compile_subchip_template_with_options(
                     child_tmpl.instantiate_into(&mut scratch_sim, &mut active_clocks);
                 let end_gate = scratch_sim.nodes.capacity();
                 child_offsets[comp_idx] = Some((*sub_idx, start_gate));
+                for (c_id, c_cfg, c_ins, c_outs) in &child_tmpl.relative_peripherals {
+                    relative_peripherals.push((
+                        *c_id,
+                        c_cfg.clone(),
+                        c_ins.iter().map(|&g| start_gate + g).collect(),
+                        c_outs.iter().map(|&g| start_gate + g).collect(),
+                    ));
+                }
 
                 if let Some(sub_bp) = library.get(*sub_idx)
                     && let Some((gating_port, active_high)) =
@@ -1528,9 +1642,7 @@ pub fn compile_subchip_template_with_options(
     let mut inputs = vec![Vec::new(); blueprint.inputs];
 
     for (comp_idx, component) in blueprint.components.iter().enumerate() {
-        let (input_ports_count, _) = component
-            .component_type
-            .get_port_counts(component.bus_width, library);
+        let (input_ports_count, _) = component.port_counts(library);
         for port_idx in 0..input_ports_count {
             let start_node = TraceNode::CompInput {
                 component_idx: comp_idx,
@@ -1639,6 +1751,7 @@ pub fn compile_subchip_template_with_options(
         relative_clocks,
         sleep_domains,
         lut_specs,
+        relative_peripherals,
         leaf_gate_offsets,
         child_offsets,
     };

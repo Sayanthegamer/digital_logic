@@ -17,30 +17,35 @@ fn test_subchip_template_cache_speed_and_correctness() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 0
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 1
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 2
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 3
         Component {
             component_type: ComponentType::Nand,
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }, // 4: XOR1
     ];
     let connections = vec![
@@ -119,12 +124,14 @@ fn test_incremental_delta_compilation_preserves_subchips_and_patches_nets() {
                 pos: (200.0, 150.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
             Component {
                 component_type: ComponentType::Nand,
                 pos: (400.0, 150.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
         ],
         connections: vec![
@@ -183,6 +190,7 @@ fn test_incremental_delta_compilation_preserves_subchips_and_patches_nets() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -194,6 +202,7 @@ fn test_incremental_delta_compilation_preserves_subchips_and_patches_nets() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 10,
@@ -205,6 +214,7 @@ fn test_incremental_delta_compilation_preserves_subchips_and_patches_nets() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 20,
@@ -216,6 +226,7 @@ fn test_incremental_delta_compilation_preserves_subchips_and_patches_nets() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     // Initial compile is a full compile
@@ -280,6 +291,7 @@ fn test_incremental_delta_compilation_preserves_subchips_and_patches_nets() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 10,

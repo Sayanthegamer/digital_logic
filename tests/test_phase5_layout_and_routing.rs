@@ -56,6 +56,23 @@ fn test_font_setup_keeps_proportional_sans_over_monospace() {
         mono_i_w,
         mono_w_w
     );
+
+    // Inter-SemiBold must be registered on its own named family so headers actually render SemiBold
+    let semi_w_w = ctx.fonts(|f| {
+        assert!(
+            f.families()
+                .contains(&egui::FontFamily::Name("semibold".into())),
+            "Named 'semibold' font family must be registered for headers/titles"
+        );
+        let semi_font = logic_simulator::editor::theme::font_semibold(16.0);
+        f.layout_no_wrap("WWWWWWWWWW".to_string(), semi_font, egui::Color32::WHITE)
+            .size()
+            .x
+    });
+    assert!(
+        semi_w_w > prop_i_w * 1.35 && semi_w_w >= prop_w_w - 0.5,
+        "Named 'semibold' family must resolve Inter-SemiBold cleanly, got {semi_w_w} vs regular {prop_w_w}"
+    );
 }
 
 #[test]
@@ -159,6 +176,7 @@ fn test_corridor_wire_router_separates_parallel_nets() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 2,
@@ -170,6 +188,7 @@ fn test_corridor_wire_router_separates_parallel_nets() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 3,
@@ -181,6 +200,7 @@ fn test_corridor_wire_router_separates_parallel_nets() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 4,
@@ -192,6 +212,7 @@ fn test_corridor_wire_router_separates_parallel_nets() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
     ];
     let c1 = VisualConnection {
@@ -229,6 +250,7 @@ fn test_corridor_wire_router_separates_parallel_nets() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 6,
@@ -240,6 +262,7 @@ fn test_corridor_wire_router_separates_parallel_nets() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 7,
@@ -251,6 +274,7 @@ fn test_corridor_wire_router_separates_parallel_nets() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 8,
@@ -262,6 +286,7 @@ fn test_corridor_wire_router_separates_parallel_nets() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     let c3 = VisualConnection {
         src_comp_id: 5,
@@ -304,6 +329,7 @@ fn test_auto_arrange_preserves_independent_modules() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 10,
@@ -315,6 +341,7 @@ fn test_auto_arrange_preserves_independent_modules() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 11,
@@ -326,6 +353,7 @@ fn test_auto_arrange_preserves_independent_modules() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 2,
@@ -337,6 +365,7 @@ fn test_auto_arrange_preserves_independent_modules() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 3,
@@ -348,6 +377,7 @@ fn test_auto_arrange_preserves_independent_modules() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
         VisualComponent {
             id: 4,
@@ -359,6 +389,7 @@ fn test_auto_arrange_preserves_independent_modules() {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         },
     ];
     editor.circuit.connections = vec![

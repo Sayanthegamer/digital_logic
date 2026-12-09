@@ -20,6 +20,65 @@ impl Editor {
                 ui.painter()
                     .rect_filled(screen_rect, 0.0, theme::BG_CANVAS.egui_with_alpha(0.92));
 
+                // Subtle schematic silicon bus & via backdrop atmosphere
+                {
+                    let p = ui.painter();
+                    let grid_step = 48.0;
+                    let trace_col = theme::BORDER.egui_with_alpha(0.28);
+                    let via_col = theme::SIGNAL_HIGH.egui_with_alpha(0.16);
+                    let mut x = screen_rect.left() + grid_step;
+                    while x < screen_rect.right() {
+                        let mut y = screen_rect.top() + grid_step;
+                        while y < screen_rect.bottom() {
+                            p.rect_filled(
+                                egui::Rect::from_center_size(
+                                    egui::pos2(x, y),
+                                    egui::vec2(1.5, 1.5),
+                                ),
+                                0.0,
+                                trace_col,
+                            );
+                            y += grid_step;
+                        }
+                        x += grid_step;
+                    }
+                    // Left & right ambient circuit rails framing the central hero column
+                    let lx = screen_rect.left() + screen_rect.width() * 0.14;
+                    let rx = screen_rect.right() - screen_rect.width() * 0.14;
+                    let cy = screen_rect.center().y;
+                    if screen_rect.width() > 860.0 {
+                        for (i, offset) in [-90.0f32, -30.0, 30.0, 90.0].iter().enumerate() {
+                            let y0 = cy + *offset;
+                            let dx = 44.0 + (i as f32) * 18.0;
+                            let pts_l = vec![
+                                egui::pos2(screen_rect.left(), y0),
+                                egui::pos2(lx, y0),
+                                egui::pos2(lx + 24.0, y0 + 24.0),
+                                egui::pos2(lx + dx, y0 + 24.0),
+                            ];
+                            p.add(egui::Shape::line(pts_l, egui::Stroke::new(1.0, trace_col)));
+                            p.circle_stroke(
+                                egui::pos2(lx + dx + 3.0, y0 + 24.0),
+                                3.0,
+                                egui::Stroke::new(1.0, via_col),
+                            );
+
+                            let pts_r = vec![
+                                egui::pos2(screen_rect.right(), y0),
+                                egui::pos2(rx, y0),
+                                egui::pos2(rx - 24.0, y0 - 24.0),
+                                egui::pos2(rx - dx, y0 - 24.0),
+                            ];
+                            p.add(egui::Shape::line(pts_r, egui::Stroke::new(1.0, trace_col)));
+                            p.circle_stroke(
+                                egui::pos2(rx - dx - 3.0, y0 - 24.0),
+                                3.0,
+                                egui::Stroke::new(1.0, via_col),
+                            );
+                        }
+                    }
+                }
+
                 let mut clicked_resume = false;
                 let mut clicked_new = false;
                 let mut clicked_open = false;
@@ -39,45 +98,17 @@ impl Editor {
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             let top_pad = if has_workspace {
-                                (screen_rect.height() * 0.08).max(20.0)
+                                (screen_rect.height() * 0.10).max(24.0)
                             } else {
-                                (screen_rect.height() * 0.14).max(24.0)
+                                (screen_rect.height() * 0.16).max(28.0)
                             };
                             ui.add_space(top_pad);
 
-                            // Top pill badge (sized tightly to label content, centered)
-                            let badge_text = "SILICON EDA WORKBENCH  •  4-STATE ENGINE";
-                            let badge_galley = ui.painter().layout_no_wrap(
-                                badge_text.to_string(),
-                                egui::FontId::proportional(11.0),
-                                theme::SIGNAL_HIGH.egui(),
-                            );
-                            let pill_w = badge_galley.size().x + 28.0;
-                            let (pill_rect, _) = ui
-                                .allocate_exact_size(egui::vec2(pill_w, 26.0), egui::Sense::hover());
-                            ui.painter()
-                                .rect_filled(pill_rect, 13.0, theme::BG_SURFACE.egui());
-                            ui.painter().rect_stroke(
-                                pill_rect,
-                                13.0,
-                                egui::Stroke::new(1.0, theme::SIGNAL_HIGH.egui_with_alpha(0.45)),
-                                egui::StrokeKind::Middle,
-                            );
-                            ui.painter().galley(
-                                egui::pos2(
-                                    pill_rect.center().x - badge_galley.size().x * 0.5,
-                                    pill_rect.center().y - badge_galley.size().y * 0.5,
-                                ),
-                                badge_galley,
-                                theme::SIGNAL_HIGH.egui(),
-                            );
-
-                            ui.add_space(14.0);
                             ui.heading(
                                 egui::RichText::new("Digital Logic Simulator")
                                     .size(if is_compact { 32.0 } else { 52.0 })
-                                    .color(theme::TEXT_PRIMARY.egui())
-                                    .strong(),
+                                    .family(theme::semibold_family_for_ctx(ui.ctx()))
+                                    .color(theme::TEXT_PRIMARY.egui()),
                             );
                             ui.add_space(6.0);
                             ui.add(
@@ -132,7 +163,7 @@ impl Editor {
                                     egui::pos2(rect.left() + 50.0, rect.center().y - 8.0),
                                     egui::Align2::LEFT_CENTER,
                                     title,
-                                    egui::FontId::proportional(16.0),
+                                    theme::font_semibold_for_ctx(ui.ctx(), 16.0),
                                     theme::TEXT_PRIMARY.egui(),
                                 );
                                 ui.painter().text(

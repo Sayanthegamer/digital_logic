@@ -326,6 +326,7 @@ impl Editor {
                 self.circuit
                     .wire_nudges
                     .insert(wire, current + delta / self.canvas.zoom);
+                self.bump_circuit_revision();
             }
         }
     }

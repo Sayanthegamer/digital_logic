@@ -78,6 +78,11 @@ fn run_settled_frame(
 #[test]
 fn test_global_chip_vault_renders_above_canvas_background() {
     let mut editor = Editor::new();
+    editor.ui.persist_global_library = false;
+    editor.global_library.ungrouped.clear();
+    editor.global_library.folders.clear();
+    editor.engine.library.clear();
+    editor.import_starter_gates();
     editor.ui.mode = AppMode::GlobalLibraryManager;
     editor.ui.screen_size = (1280.0, 720.0);
 
@@ -111,7 +116,8 @@ fn test_global_chip_vault_renders_above_canvas_background() {
     let and_y = find_text_shape_pos(&shapes, "AND (2->1)")
         .expect("AND chip row must be visible")
         .y;
-    let or_y = find_text_shape_pos(&shapes, "OR (2->1)")
+    let or_needle = format!("{} OR (2->1)", theme::ICON_SETTINGS);
+    let or_y = find_text_shape_pos(&shapes, &or_needle)
         .expect("OR chip row must be visible")
         .y;
     let xor_y = find_text_shape_pos(&shapes, "XOR (2->1)")
@@ -215,6 +221,7 @@ fn test_close_requested_with_unsaved_work_cancels_close_and_shows_warning() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.compile();
     assert!(editor.has_unsaved_changes());
@@ -278,6 +285,7 @@ fn test_navigation_and_tab_unsaved_guards_and_undo_restores_clean_state() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.compile();
     assert!(editor.has_unsaved_changes());
@@ -322,6 +330,8 @@ fn test_navigation_and_tab_unsaved_guards_and_undo_restores_clean_state() {
     assert!(editor.circuit.components.is_empty());
 
     // Editing a LibraryChip tab with unsaved blueprint changes must also trigger guard
+    editor.ui.persist_global_library = false;
+    editor.import_starter_gates();
     editor.ui.mode = AppMode::Editor;
     assert!(!editor.engine.library.is_empty());
     editor.open_blueprint_tab(0);
@@ -336,6 +346,7 @@ fn test_navigation_and_tab_unsaved_guards_and_undo_restores_clean_state() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     assert!(editor.has_unsaved_blueprint_changes());
     assert!(editor.has_unsaved_changes());
@@ -353,6 +364,8 @@ fn test_navigation_and_tab_unsaved_guards_and_undo_restores_clean_state() {
 fn test_reset_workspace_preserves_worker_and_ui_settings_and_load_resets_tabs() {
     let ctx = egui::Context::default();
     let mut editor = Editor::new();
+    editor.ui.persist_global_library = false;
+    editor.import_starter_gates();
     editor.enable_worker_thread(&ctx);
     editor.ui.ui_scale = 1.5;
     editor.ui.is_fullscreen = true;
@@ -384,6 +397,7 @@ fn test_reset_workspace_preserves_worker_and_ui_settings_and_load_resets_tabs() 
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.compile();
     editor.save_to_path(&tmp).unwrap();
@@ -535,4 +549,140 @@ fn test_settings_dialog_options_and_editor_settings_behavior() {
         "With snap_to_grid = false, placed component must not snap to 20px grid (got {:?})",
         placed.pos
     );
+}
+
+#[test]
+fn test_pure_nand_empty_vault_and_starter_import_is_pure_nand_and_idempotent() {
+    let mut editor = Editor::new();
+    editor.ui.persist_global_library = false;
+    editor.ui.mode = AppMode::Editor;
+    editor.engine.library.clear();
+    editor.global_library.ungrouped.clear();
+    editor.global_library.folders.clear();
+    editor.ui.global_lib_selected_folder = None;
+
+    // Empty library catalog and Global Chip Vault must offer the optional starter gates import button
+    let ctx = egui::Context::default();
+    let raw_tall = make_raw_input(1280.0, 1400.0);
+    let output_catalog = run_settled_frame(&ctx, &mut editor, &raw_tall);
+    let shapes_catalog = flatten_shapes(&output_catalog.shapes);
+    assert!(
+        find_text_shape_index(&shapes_catalog, "Import Starter Gates (NAND-built)").is_some(),
+        "Empty Custom Chips catalog must display optional Import Starter Gates button"
+    );
+
+    editor.ui.mode = AppMode::GlobalLibraryManager;
+    let raw_vault = make_raw_input(1280.0, 720.0);
+    let output_vault = run_settled_frame(&ctx, &mut editor, &raw_vault);
+    let shapes_vault = flatten_shapes(&output_vault.shapes);
+    assert!(
+        find_text_shape_index(&shapes_vault, "Import Starter Gates (NAND-built)").is_some(),
+        "Empty Global Chip Vault must display optional Import Starter Gates button"
+    );
+
+    let first_count = editor.import_starter_gates();
+    assert!(
+        first_count >= 5,
+        "Expected starter pack to import >= 5 Pure-NAND blueprints, got {first_count}"
+    );
+    for bp in &editor.engine.library {
+        for comp in &bp.components {
+            assert!(
+                matches!(
+                    comp.component_type,
+                    ComponentType::Nand | ComponentType::Input | ComponentType::Output
+                ),
+                "Starter gate '{}' must be strictly built from Pure-NAND + I/O, found {:?}",
+                bp.name,
+                comp.component_type
+            );
+        }
+    }
+
+    let second_count = editor.import_starter_gates();
+    assert_eq!(
+        second_count, 0,
+        "Re-importing starter gates must be idempotent"
+    );
+}
+
+#[test]
+fn test_o1_revision_dirty_tracking_placement_parity_and_smooth_zoom() {
+    let mut editor = Editor::new();
+    editor.ui.persist_global_library = false;
+    editor.reset_workspace();
+    editor.ui.mode = AppMode::Editor;
+    editor.ui.snap_to_grid = false;
+
+    assert!(!editor.has_unsaved_main_workspace_changes());
+    let base_rev = editor.ui.circuit_revision;
+
+    // 1. Place Input component and check centered capsule width parity + O(1) dirty bump
+    editor.canvas.selected_tool = Some(logic_simulator::editor::types::ActiveTool::PlaceComponent(
+        ComponentType::Input,
+    ));
+    let click_world = Vec2::new(313.0, 227.0);
+    editor.handle_canvas_left_press(click_world);
+
+    let placed = editor.circuit.components.last().unwrap().clone();
+    let expected_w = Editor::io_capsule_width(&placed.label);
+    assert!(
+        (placed.width - expected_w).abs() < 0.01,
+        "Placed Input width {} must match io_capsule_width {}",
+        placed.width,
+        expected_w
+    );
+    let placed_cx = placed.pos.x + placed.width * 0.5;
+    assert!(
+        (placed_cx - click_world.x).abs() < 0.1,
+        "Placed Input center x={} must match click x={} (no post-compile shift)",
+        placed_cx,
+        click_world.x
+    );
+    assert!(editor.ui.circuit_revision > base_rev);
+    assert!(editor.has_unsaved_main_workspace_changes());
+
+    // 2. Undo restores saved revision cleanly; Redo restores dirty state
+    editor.undo();
+    assert_eq!(editor.ui.circuit_revision, base_rev);
+    assert!(
+        !editor.has_unsaved_main_workspace_changes(),
+        "Undo back to saved state must clear unsaved dirty status via revision tracking"
+    );
+    editor.redo();
+    assert!(editor.has_unsaved_main_workspace_changes());
+
+    // 3. Smooth mouse-wheel zoom accumulates target_zoom/target_pan and preserves anchor
+    editor.ui.smooth_camera = true;
+    editor.canvas.zoom = 1.0;
+    editor.canvas.pan = Vec2::new(40.0, -20.0);
+    editor.canvas.target_zoom = None;
+    editor.canvas.target_pan = None;
+
+    let anchor_screen = Vec2::new(500.0, 350.0);
+    let world_before = (anchor_screen - editor.canvas.pan) / editor.canvas.zoom;
+    editor.canvas.frame_input.scroll_delta_y = 1.0;
+    editor.handle_mouse_zoom(anchor_screen, false);
+
+    assert!(
+        (editor.canvas.zoom - 1.0).abs() < 0.001,
+        "Smooth zoom must interpolate instead of snapping instantaneously"
+    );
+    let tgt_zoom = editor
+        .canvas
+        .target_zoom
+        .expect("Smooth scroll zoom must set target_zoom");
+    let tgt_pan = editor
+        .canvas
+        .target_pan
+        .expect("Smooth scroll zoom must set target_pan");
+    assert!((tgt_zoom - 1.15).abs() < 0.001);
+    let world_at_target = (anchor_screen - tgt_pan) / tgt_zoom;
+    assert!(
+        world_before.distance(world_at_target) < 0.01,
+        "Target zoom anchor must map cursor back to same world point"
+    );
+
+    editor.animate_camera_step(1.0 / 60.0);
+    assert!(editor.canvas.zoom > 1.0 && editor.canvas.zoom < tgt_zoom);
 }

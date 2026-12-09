@@ -1,5 +1,5 @@
 pub use crate::editor::math::{Color, Rect, Vec2, vec2};
-use crate::engine::ComponentType;
+use crate::engine::{ChipBlueprint, ComponentType, PeripheralConfig};
 
 /// Vertical header band reserved at the top of packaged `SubChip` ICs so pin 0 never collides with the chip title.
 pub const SUBCHIP_HEADER_H: f32 = 24.0;
@@ -42,11 +42,22 @@ pub struct VisualComponent {
     /// Per-component colour override (RGBA). None = use theme default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[f32; 4]>,
+    /// Optional peripheral configuration (for ROM, RAM, Display, Keyboard, UART).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peripheral_cfg: Option<PeripheralConfig>,
 }
 
 impl VisualComponent {
     pub fn bus_width(&self) -> usize {
         self.bus_width.unwrap_or(4)
+    }
+
+    pub fn port_counts(&self, library: &[ChipBlueprint]) -> (usize, usize) {
+        self.comp_type.get_port_counts_with_cfg(
+            self.bus_width,
+            self.peripheral_cfg.as_ref(),
+            library,
+        )
     }
 
     pub fn input_port_pos(&self, port_idx: usize, num_inputs: usize) -> Vec2 {
@@ -63,7 +74,10 @@ impl VisualComponent {
         if num_inputs == 0 {
             return self.pos;
         }
-        let top_pad = if matches!(self.comp_type, ComponentType::SubChip(_)) && self.height > 36.0 {
+        let top_pad = if (matches!(self.comp_type, ComponentType::SubChip(_))
+            || self.comp_type.is_peripheral())
+            && self.height > 36.0
+        {
             SUBCHIP_HEADER_H
         } else {
             0.0
@@ -88,7 +102,10 @@ impl VisualComponent {
         if num_outputs == 0 {
             return self.pos + Vec2::new(self.width, 0.0);
         }
-        let top_pad = if matches!(self.comp_type, ComponentType::SubChip(_)) && self.height > 36.0 {
+        let top_pad = if (matches!(self.comp_type, ComponentType::SubChip(_))
+            || self.comp_type.is_peripheral())
+            && self.height > 36.0
+        {
             SUBCHIP_HEADER_H
         } else {
             0.0

@@ -5,11 +5,19 @@ use std::collections::HashSet;
 impl Editor {
     /// Pushes an explicit incremental undo command without cloning the entire canvas.
     pub fn push_undo_command(&mut self, cmd: UndoCommand) {
+        let rev_before = self.ui.circuit_revision;
+        self.bump_circuit_revision();
+        let rev_after = self.ui.circuit_revision;
         self.history.undo_stack.push_back(cmd);
+        self.history
+            .undo_revisions
+            .push_back((rev_before, rev_after));
         if self.history.undo_stack.len() > self.history.max_steps {
             self.history.undo_stack.pop_front();
+            self.history.undo_revisions.pop_front();
         }
         self.history.redo_stack.clear();
+        self.history.redo_revisions.clear();
         self.canvas.bump_topology_epoch();
     }
 
@@ -37,15 +45,24 @@ impl Editor {
             wire_offsets: self.circuit.wire_offsets.clone(),
         };
 
+        let rev_before = self.ui.circuit_revision;
+        self.bump_circuit_revision();
+        let rev_after = self.ui.circuit_revision;
+
         self.history
             .undo_stack
             .push_back(UndoCommand::FullSnapshot(Box::new(snapshot)));
+        self.history
+            .undo_revisions
+            .push_back((rev_before, rev_after));
 
         if self.history.undo_stack.len() > self.history.max_steps {
             self.history.undo_stack.pop_front();
+            self.history.undo_revisions.pop_front();
         }
 
         self.history.redo_stack.clear();
+        self.history.redo_revisions.clear();
         self.canvas.bump_topology_epoch();
     }
 
@@ -59,7 +76,9 @@ impl Editor {
 
         self.rebuild_comp_map();
         if needs_compile {
+            self.ui.suppress_compile_revision_bump = true;
             self.compile();
+            self.ui.suppress_compile_revision_bump = false;
         } else {
             if !moved_ids.is_empty() {
                 self.recompute_wire_offsets(Some(&moved_ids));
@@ -220,7 +239,9 @@ impl Editor {
                 let preserved_offsets = state.wire_offsets;
                 self.circuit.wire_nudges = preserved_nudges.clone();
                 self.circuit.wire_offsets = preserved_offsets.clone();
+                self.ui.suppress_compile_revision_bump = true;
                 self.compile();
+                self.ui.suppress_compile_revision_bump = false;
                 self.circuit.wire_nudges = preserved_nudges;
                 self.circuit.wire_offsets = preserved_offsets;
                 self.rebuild_spatial_grid();
@@ -234,16 +255,35 @@ impl Editor {
     /// Reverts the canvas to the previous state.
     pub fn undo(&mut self) {
         if let Some(cmd) = self.history.undo_stack.pop_back() {
+            let rev_before_undo = self.ui.circuit_revision;
+            let rev_pair = self.history.undo_revisions.pop_back();
             let inverse = self.apply_command(cmd, true);
             self.history.redo_stack.push_back(inverse);
+            if let Some((rev_before, _)) = rev_pair {
+                self.ui.circuit_revision = rev_before;
+                self.history
+                    .redo_revisions
+                    .push_back((rev_before, rev_before_undo));
+            } else {
+                self.bump_circuit_revision();
+            }
         }
     }
 
     /// Re-applies a previously undone state.
     pub fn redo(&mut self) {
         if let Some(cmd) = self.history.redo_stack.pop_back() {
+            let rev_pair = self.history.redo_revisions.pop_back();
             let inverse = self.apply_command(cmd, false);
             self.history.undo_stack.push_back(inverse);
+            if let Some((rev_before, rev_after)) = rev_pair {
+                self.ui.circuit_revision = rev_after;
+                self.history
+                    .undo_revisions
+                    .push_back((rev_before, rev_after));
+            } else {
+                self.bump_circuit_revision();
+            }
         }
     }
 }

@@ -77,10 +77,7 @@ impl Editor {
                         continue;
                     }
 
-                    let (inputs_count, outputs_count) = self.get_component_ports_count_with_width(
-                        comp.comp_type,
-                        Some(comp.bus_width()),
-                    );
+                    let (inputs_count, outputs_count) = self.get_component_ports_count_for(comp);
 
                     for i in 0..inputs_count {
                         let port_pos = comp.input_port_pos(i, inputs_count);

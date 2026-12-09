@@ -80,6 +80,19 @@ impl Editor {
         comp_type.get_port_counts(bus_width, &self.engine.library)
     }
 
+    pub fn get_component_ports_count_full(
+        &self,
+        comp_type: ComponentType,
+        bus_width: Option<usize>,
+        peripheral_cfg: Option<&crate::engine::PeripheralConfig>,
+    ) -> (usize, usize) {
+        comp_type.get_port_counts_with_cfg(bus_width, peripheral_cfg, &self.engine.library)
+    }
+
+    pub fn get_component_ports_count_for(&self, comp: &VisualComponent) -> (usize, usize) {
+        comp.port_counts(&self.engine.library)
+    }
+
     pub fn get_component_label(&self, comp_type: ComponentType) -> String {
         match comp_type {
             ComponentType::Nand => "NAND".to_string(),
@@ -91,6 +104,11 @@ impl Editor {
             ComponentType::Junction => "".to_string(),
             ComponentType::BusJoiner => "JOIN".to_string(),
             ComponentType::BusSplitter => "SPLIT".to_string(),
+            ComponentType::Rom => "ROM".to_string(),
+            ComponentType::Ram => "RAM".to_string(),
+            ComponentType::Display => "DISPLAY".to_string(),
+            ComponentType::Keyboard => "KEYBOARD".to_string(),
+            ComponentType::Uart => "UART TX".to_string(),
             ComponentType::SubChip(idx) => self
                 .engine
                 .library
@@ -197,13 +215,19 @@ impl Editor {
         }
 
         // Every previously compiled component must either still exist with the exact same
-        // (comp_type, bus_width, clock_period) or have a bounded deletion dead-slot ratio (< 33%).
+        // (comp_type, bus_width, clock_period, peripheral_cfg) or have a bounded deletion dead-slot ratio (< 33%).
         let mut freed_subchip_gates = 0usize;
         for (&old_id, &(old_type, old_bw, old_cp)) in &self.engine.compiled_components {
             if let Some(comp) = self.get_component(old_id) {
+                let prev_cfg = self
+                    .engine
+                    .compiled_peripheral_cfgs
+                    .get(&old_id)
+                    .and_then(|c| c.as_ref());
                 if comp.comp_type != old_type
                     || comp.bus_width != old_bw
                     || comp.clock_period != old_cp
+                    || comp.peripheral_cfg.as_ref() != prev_cfg
                 {
                     return false;
                 }
@@ -222,17 +246,28 @@ impl Editor {
         true
     }
 
-    pub(crate) fn io_capsule_width(label: &str) -> f32 {
+    pub fn io_capsule_width(label: &str) -> f32 {
         (label.chars().count() as f32 * 7.5 + 52.0).clamp(70.0, 200.0)
     }
 
     pub fn compile(&mut self) {
+        if !self.ui.suppress_compile_revision_bump {
+            self.bump_circuit_revision();
+        }
         self.rebuild_comp_map();
         // Fix up sub-chip and named IO dimensions so existing projects get clean non-overlapping geometry
         for i in 0..self.circuit.components.len() {
             let ct = self.circuit.components[i].comp_type;
             if matches!(ct, ComponentType::SubChip(_)) {
                 let (w, h) = self.get_component_dimensions(ct);
+                self.circuit.components[i].width = w;
+                self.circuit.components[i].height = h;
+            } else if ct.is_peripheral() {
+                if self.circuit.components[i].peripheral_cfg.is_none() {
+                    self.circuit.components[i].peripheral_cfg =
+                        crate::engine::PeripheralConfig::default_for(ct);
+                }
+                let (w, h) = self.get_component_dimensions_for(&self.circuit.components[i]);
                 self.circuit.components[i].width = w;
                 self.circuit.components[i].height = h;
             } else if matches!(ct, ComponentType::Input | ComponentType::Output) {
@@ -246,11 +281,13 @@ impl Editor {
             self.engine.template_cache.clear();
             self.engine.raw_template_cache.clear();
         }
-        if self.can_compile_incrementally(current_library_hash) {
+        let reset_peripherals = self.engine.peripheral_reset_pending;
+        if !reset_peripherals && self.can_compile_incrementally(current_library_hash) {
             self.compile_incremental();
         } else {
             self.compile_full(current_library_hash);
         }
+        self.engine.peripheral_reset_pending = false;
 
         // Refresh pinned probe gate indices after recompile
         for probe in &mut self.engine.pinned_probes {
@@ -265,15 +302,35 @@ impl Editor {
             }
         }
 
+        // Refresh debugger watchpoint gate indices after recompile (and drop deleted components)
+        let mut refreshed_wps = std::mem::take(&mut self.engine.debugger.watchpoints);
+        refreshed_wps.retain_mut(|wp| {
+            let gates = self.resolve_watchpoint_gates(wp.comp_id);
+            if gates.is_empty() {
+                false
+            } else {
+                wp.gates = gates;
+                true
+            }
+        });
+        self.engine.debugger.watchpoints = refreshed_wps;
+
         if let Some(ref worker) = self.engine.worker {
             use crate::engine::worker::SimCommand;
-            worker.send(SimCommand::ReplaceSimulator {
-                simulator: Box::new(self.engine.simulator.clone()),
-                clocks: self.engine.active_clocks.clone(),
-                probes: self.engine.pinned_probe_gates(),
-            });
-            worker.send(SimCommand::SetPlaying(self.engine.is_playing));
-            worker.send(SimCommand::SetTicksPerFrame(self.engine.ticks_per_frame));
+            if reset_peripherals {
+                worker.send(SimCommand::ReplaceSimulator {
+                    simulator: Box::new(self.engine.simulator.clone()),
+                    clocks: self.engine.active_clocks.clone(),
+                    probes: self.engine.pinned_probe_gates(),
+                });
+            } else {
+                worker.send(SimCommand::ReplaceSimulatorPreserving {
+                    simulator: Box::new(self.engine.simulator.clone()),
+                    clocks: self.engine.active_clocks.clone(),
+                    probes: self.engine.pinned_probe_gates(),
+                });
+            }
+            self.sync_worker_controls();
         }
 
         self.recompute_wire_offsets(None);
@@ -289,6 +346,7 @@ impl Editor {
         for old_id in old_ids {
             if !self.circuit.comp_map.contains_key(&old_id) {
                 self.engine.compiled_components.remove(&old_id);
+                self.engine.compiled_peripheral_cfgs.remove(&old_id);
                 self.engine.instance_tree.sub_instances.remove(&old_id);
                 self.engine
                     .active_clocks
@@ -296,6 +354,18 @@ impl Editor {
                 self.engine
                     .top_level_sleep_info
                     .retain(|info| info.0 != old_id);
+                if let Some(removed_p) = self.engine.simulator.remove_peripheral(old_id) {
+                    for g in removed_p.input_gates {
+                        if self.engine.simulator.nodes.contains(g) {
+                            self.engine.simulator.remove_gate(g);
+                        }
+                    }
+                    for g in removed_p.output_gates {
+                        if self.engine.simulator.nodes.contains(g) {
+                            self.engine.simulator.remove_gate(g);
+                        }
+                    }
+                }
                 if let Some(span) = self.engine.subchip_owned_gates.remove(&old_id) {
                     span.for_each(|g| {
                         removed_subchip_gates.insert(g);
@@ -406,6 +476,9 @@ impl Editor {
                 self.engine
                     .compiled_components
                     .insert(comp.id, (comp.comp_type, comp.bus_width, comp.clock_period));
+                self.engine
+                    .compiled_peripheral_cfgs
+                    .insert(comp.id, comp.peripheral_cfg.clone());
             }
         }
         self.engine.template_cache = template_cache;
@@ -507,6 +580,12 @@ impl Editor {
             }
         }
 
+        let mut prev_peripherals = if self.engine.peripheral_reset_pending {
+            Vec::new()
+        } else {
+            self.engine.simulator.peripherals.clone()
+        };
+
         let mut sim = Simulator::new();
         let mut visual_to_sim_map = HashMap::new();
         let mut component_ports = HashMap::new(); // visual_id -> (inputs_aliases, outputs_drivers)
@@ -607,17 +686,38 @@ impl Editor {
             }
         }
 
+        // Restore preserved peripheral contents (RAM, Display, Keyboard, UART) across unrelated edits
+        if !prev_peripherals.is_empty() {
+            let mut restored_kb = Vec::new();
+            for new_p in &mut sim.peripherals {
+                if let Some(old_p) = prev_peripherals
+                    .iter_mut()
+                    .find(|op| op.visual_id == new_p.visual_id)
+                    && new_p.is_compatible_for_preserve(old_p)
+                {
+                    new_p.preserve_runtime_state_from(old_p);
+                    if let Some(mask) = new_p.keyboard_mask() {
+                        restored_kb.push((new_p.visual_id, mask));
+                    }
+                }
+            }
+            for (vis_id, mask) in restored_kb {
+                sim.set_keyboard_mask(vis_id, mask);
+            }
+        }
+
         // Settle initial states
-        let budget_multiplier = 100;
-        match sim.propagate_events(budget_multiplier) {
+        match sim.settle() {
             Ok(_) => self.engine.propagation_error = None,
             Err(e) => self.engine.propagation_error = Some(e),
         }
 
         let mut compiled_components = HashMap::with_capacity(self.circuit.components.len());
+        let mut compiled_peripheral_cfgs = HashMap::with_capacity(self.circuit.components.len());
         for comp in &self.circuit.components {
             compiled_components
                 .insert(comp.id, (comp.comp_type, comp.bus_width, comp.clock_period));
+            compiled_peripheral_cfgs.insert(comp.id, comp.peripheral_cfg.clone());
         }
 
         self.engine.simulator = sim;
@@ -625,6 +725,7 @@ impl Editor {
         self.engine.port_to_sim_gate_map = port_to_sim_gate_map;
         self.engine.component_ports = component_ports;
         self.engine.compiled_components = compiled_components;
+        self.engine.compiled_peripheral_cfgs = compiled_peripheral_cfgs;
         self.engine.top_level_sleep_info = top_level_sleep_info;
         self.engine.subchip_owned_gates = subchip_owned_gates;
         self.engine.base_sleep_domains_count = base_sleep_domains_count;
@@ -802,6 +903,27 @@ impl Editor {
                 }
                 component_ports.insert(comp.id, (inputs, vec![]));
             }
+            ComponentType::Rom
+            | ComponentType::Ram
+            | ComponentType::Display
+            | ComponentType::Keyboard
+            | ComponentType::Uart => {
+                let cfg = comp
+                    .peripheral_cfg
+                    .clone()
+                    .or_else(|| crate::engine::PeripheralConfig::default_for(comp.comp_type))
+                    .expect("peripheral config");
+                let p_idx = sim.register_peripheral(comp.id, &cfg);
+                let p = &sim.peripherals[p_idx];
+                let inputs: Vec<Vec<(usize, u8)>> =
+                    p.input_gates.iter().map(|&g| vec![(g, 0u8)]).collect();
+                let outputs: Vec<OutputSource> = p
+                    .output_gates
+                    .iter()
+                    .map(|&g| OutputSource::DrivenByGate(g))
+                    .collect();
+                component_ports.insert(comp.id, (inputs, outputs));
+            }
             ComponentType::SubChip(sub_idx) => {
                 let is_inspected_top = inspected_top_id == Some(comp.id);
                 let active_cache = if is_inspected_top {
@@ -890,8 +1012,7 @@ impl Editor {
         dynamic_resolvers: &mut Vec<usize>,
     ) {
         for comp in &self.circuit.components {
-            let (inputs_count, _) =
-                self.get_component_ports_count_with_width(comp.comp_type, Some(comp.bus_width()));
+            let (inputs_count, _) = self.get_component_ports_count_for(comp);
 
             for port_idx in 0..inputs_count {
                 let start_node = CanvasNode::CompInput {
@@ -946,8 +1067,7 @@ impl Editor {
     ) -> HashMap<(usize, usize), usize> {
         let mut port_to_sim_gate_map = HashMap::new();
         for comp in &self.circuit.components {
-            let (_, outputs_count) =
-                self.get_component_ports_count_with_width(comp.comp_type, Some(comp.bus_width()));
+            let (_, outputs_count) = self.get_component_ports_count_for(comp);
 
             for port_idx in 0..outputs_count {
                 let start_node = CanvasNode::CompOutput {
@@ -1139,6 +1259,7 @@ impl Editor {
                 pos: (comp.pos.x, comp.pos.y),
                 clock_period: comp.clock_period,
                 bus_width: comp.bus_width,
+                peripheral_cfg: comp.peripheral_cfg.clone(),
             });
             comp_id_to_bp_idx.insert(comp.id, idx);
         }
@@ -1200,7 +1321,7 @@ impl Editor {
     }
 
     pub fn get_component_dimensions(&self, comp_type: ComponentType) -> (f32, f32) {
-        self.get_component_dimensions_with_width(comp_type, None)
+        self.get_component_dimensions_full(comp_type, None, None)
     }
 
     pub fn get_component_dimensions_with_width(
@@ -1208,7 +1329,25 @@ impl Editor {
         comp_type: ComponentType,
         bus_width: Option<usize>,
     ) -> (f32, f32) {
-        let (inputs, outputs) = self.get_component_ports_count_with_width(comp_type, bus_width);
+        self.get_component_dimensions_full(comp_type, bus_width, None)
+    }
+
+    pub fn get_component_dimensions_for(&self, comp: &VisualComponent) -> (f32, f32) {
+        self.get_component_dimensions_full(
+            comp.comp_type,
+            comp.bus_width,
+            comp.peripheral_cfg.as_ref(),
+        )
+    }
+
+    pub fn get_component_dimensions_full(
+        &self,
+        comp_type: ComponentType,
+        bus_width: Option<usize>,
+        peripheral_cfg: Option<&crate::engine::PeripheralConfig>,
+    ) -> (f32, f32) {
+        let (inputs, outputs) =
+            self.get_component_ports_count_full(comp_type, bus_width, peripheral_cfg);
         let max_ports = inputs.max(outputs);
         let mut height = 40.0 + (max_ports as f32 * 16.0);
         let mut width = match comp_type {
@@ -1243,6 +1382,37 @@ impl Editor {
                     130.0
                 }
             }
+            ComponentType::Rom => {
+                height = crate::editor::types::SUBCHIP_HEADER_H
+                    + (max_ports.max(4) as f32 * 16.0)
+                    + 16.0;
+                168.0
+            }
+            ComponentType::Ram => {
+                height = crate::editor::types::SUBCHIP_HEADER_H
+                    + (max_ports.max(4) as f32 * 15.0)
+                    + 16.0;
+                188.0
+            }
+            ComponentType::Display => {
+                let port_h = crate::editor::types::SUBCHIP_HEADER_H
+                    + (max_ports.max(4) as f32 * 14.0)
+                    + 16.0;
+                height = port_h.max(crate::editor::types::SUBCHIP_HEADER_H + 150.0);
+                220.0
+            }
+            ComponentType::Keyboard => {
+                height = crate::editor::types::SUBCHIP_HEADER_H
+                    + (max_ports.max(4) as f32 * 15.5)
+                    + 16.0;
+                188.0
+            }
+            ComponentType::Uart => {
+                height = crate::editor::types::SUBCHIP_HEADER_H
+                    + (max_ports.max(4) as f32 * 16.0)
+                    + 16.0;
+                210.0
+            }
             ComponentType::BusJoiner | ComponentType::BusSplitter => 50.0,
             _ => 70.0,
         };
@@ -1263,6 +1433,8 @@ impl Editor {
             return;
         };
 
+        self.ui.stashed_main_revision =
+            Some((self.ui.circuit_revision, self.current_shape_counts()));
         self.canvas.stashed_main_canvas = Some(CanvasSnapshot {
             components: self.circuit.components.clone(),
             connections: self.circuit.connections.clone(),
@@ -1276,6 +1448,10 @@ impl Editor {
         self.canvas.stashed_main_history = Some((
             std::mem::take(&mut self.history.undo_stack),
             std::mem::take(&mut self.history.redo_stack),
+        ));
+        self.history.stashed_main_revisions = Some((
+            std::mem::take(&mut self.history.undo_revisions),
+            std::mem::take(&mut self.history.redo_revisions),
         ));
         if self.canvas.stashed_main_chip_name.is_none() {
             self.canvas.stashed_main_chip_name = Some(self.ui.chip_name_input.clone());
@@ -1301,7 +1477,11 @@ impl Editor {
         let mut max_y = f32::MIN;
 
         for comp in &bp.components {
-            let (w, h) = self.get_component_dimensions(comp.component_type);
+            let (w, h) = self.get_component_dimensions_full(
+                comp.component_type,
+                comp.bus_width,
+                comp.peripheral_cfg.as_ref(),
+            );
             min_x = min_x.min(comp.pos.0);
             max_x = max_x.max(comp.pos.0 + w);
             min_y = min_y.min(comp.pos.1);
@@ -1322,7 +1502,11 @@ impl Editor {
             self.circuit.next_component_id += 1;
 
             let label = self.get_component_label(comp.component_type);
-            let (width, height) = self.get_component_dimensions(comp.component_type);
+            let (width, height) = self.get_component_dimensions_full(
+                comp.component_type,
+                comp.bus_width,
+                comp.peripheral_cfg.as_ref(),
+            );
 
             self.circuit.components.push(VisualComponent {
                 id: vis_id,
@@ -1334,6 +1518,7 @@ impl Editor {
                 clock_period: comp.clock_period,
                 bus_width: comp.bus_width,
                 color: None,
+                peripheral_cfg: comp.peripheral_cfg.clone(),
             });
             bp_comp_idx_to_visual_id.insert(i, vis_id);
         }
@@ -1363,6 +1548,7 @@ impl Editor {
                 clock_period: None,
                 bus_width: None,
                 color: None,
+                peripheral_cfg: None,
             });
             bp_in_to_visual_id.insert(i, vis_id);
         }
@@ -1390,6 +1576,7 @@ impl Editor {
                 clock_period: None,
                 bus_width: None,
                 color: None,
+                peripheral_cfg: None,
             });
             bp_out_to_visual_id.insert(i, vis_id);
         }
@@ -1438,9 +1625,14 @@ impl Editor {
         }
 
         self.canvas.pan = Vec2::new(0.0, 0.0);
+        self.ui.suppress_compile_revision_bump = true;
         self.compile();
+        self.ui.suppress_compile_revision_bump = false;
         self.center_camera_on_components();
         self.ui.opened_blueprint_hash = Some(self.compute_active_blueprint_hash());
+        self.ui.opened_blueprint_revision =
+            Some((self.ui.circuit_revision, self.current_shape_counts()));
+        self.ui.opened_blueprint_name = Some(self.ui.chip_name_input.clone());
     }
 
     pub fn center_camera_on_components(&mut self) {
@@ -1571,14 +1763,28 @@ impl Editor {
                 self.history.undo_stack = u;
                 self.history.redo_stack = r;
             }
+            if let Some((ur, rr)) = self.history.stashed_main_revisions.take() {
+                self.history.undo_revisions = ur;
+                self.history.redo_revisions = rr;
+            } else {
+                self.history.undo_revisions.clear();
+                self.history.redo_revisions.clear();
+            }
             if let Some(name) = self.canvas.stashed_main_chip_name.take() {
                 self.ui.chip_name_input = name;
             }
 
             self.canvas.editing_target = EditingTarget::MainCanvas;
             self.ui.opened_blueprint_hash = None;
+            self.ui.opened_blueprint_revision = None;
+            self.ui.opened_blueprint_name = None;
             self.engine.compiled_components.clear();
+            self.ui.suppress_compile_revision_bump = true;
             self.compile();
+            self.ui.suppress_compile_revision_bump = false;
+            if let Some((rev, _)) = self.ui.stashed_main_revision.take() {
+                self.ui.circuit_revision = rev;
+            }
         }
     }
 
@@ -1599,14 +1805,28 @@ impl Editor {
                 self.history.undo_stack = u;
                 self.history.redo_stack = r;
             }
+            if let Some((ur, rr)) = self.history.stashed_main_revisions.take() {
+                self.history.undo_revisions = ur;
+                self.history.redo_revisions = rr;
+            } else {
+                self.history.undo_revisions.clear();
+                self.history.redo_revisions.clear();
+            }
             if let Some(name) = self.canvas.stashed_main_chip_name.take() {
                 self.ui.chip_name_input = name;
             }
 
             self.canvas.editing_target = EditingTarget::MainCanvas;
             self.ui.opened_blueprint_hash = None;
+            self.ui.opened_blueprint_revision = None;
+            self.ui.opened_blueprint_name = None;
             self.engine.compiled_components.clear();
+            self.ui.suppress_compile_revision_bump = true;
             self.compile();
+            self.ui.suppress_compile_revision_bump = false;
+            if let Some((rev, _)) = self.ui.stashed_main_revision.take() {
+                self.ui.circuit_revision = rev;
+            }
         }
     }
 }

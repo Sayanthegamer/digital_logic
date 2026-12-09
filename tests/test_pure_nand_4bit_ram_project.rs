@@ -76,6 +76,7 @@ impl ChipLibraryBuilder {
                 pos: (200.0, 150.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![
                 Connection {
@@ -118,12 +119,14 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 150.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (380.0, 150.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
             ],
             connections: vec![
@@ -187,18 +190,21 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (200.0, 240.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (400.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
             ],
             connections: vec![
@@ -276,24 +282,28 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (200.0, 240.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (380.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (540.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
             ],
             connections: vec![
@@ -391,24 +401,28 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 0
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (360.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 1
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (360.0, 240.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 2
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (520.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 3
             ],
             connections: vec![
@@ -506,30 +520,35 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 0
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (360.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 1
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (360.0, 240.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 2
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (520.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 3 (XOR)
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (670.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 4 (NOT)
             ],
             connections: vec![
@@ -649,12 +668,14 @@ impl ChipLibraryBuilder {
                     pos: (250.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 0: XOR -> Sum
                 Component {
                     component_type: ComponentType::SubChip(and_idx),
                     pos: (250.0, 240.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 1: AND -> Cout
             ],
             connections: vec![
@@ -723,18 +744,21 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 120.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 0: HA1(A, B)
                 Component {
                     component_type: ComponentType::SubChip(ha_idx),
                     pos: (380.0, 150.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 1: HA2(s1, Cin)
                 Component {
                     component_type: ComponentType::SubChip(or_idx),
                     pos: (540.0, 240.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 2: OR(c1, c2)
             ],
             connections: vec![
@@ -845,24 +869,28 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 80.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // FA 0
                 Component {
                     component_type: ComponentType::SubChip(fa_idx),
                     pos: (380.0, 80.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // FA 1
                 Component {
                     component_type: ComponentType::SubChip(fa_idx),
                     pos: (560.0, 80.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // FA 2
                 Component {
                     component_type: ComponentType::SubChip(fa_idx),
                     pos: (740.0, 80.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // FA 3
             ],
             connections: vec![
@@ -1022,24 +1050,28 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 220.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 0: NOT(SEL)
                 Component {
                     component_type: ComponentType::SubChip(and_idx),
                     pos: (360.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 1: AND(D0, NOT_SEL)
                 Component {
                     component_type: ComponentType::SubChip(and_idx),
                     pos: (360.0, 240.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 2: AND(D1, SEL)
                 Component {
                     component_type: ComponentType::SubChip(or_idx),
                     pos: (520.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 3: OR
             ],
             connections: vec![
@@ -1142,18 +1174,21 @@ impl ChipLibraryBuilder {
                     pos: (220.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // MUX 0: D0, D1, S0
                 Component {
                     component_type: ComponentType::SubChip(mux2_idx),
                     pos: (220.0, 240.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // MUX 1: D2, D3, S0
                 Component {
                     component_type: ComponentType::SubChip(mux2_idx),
                     pos: (440.0, 170.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // MUX 2: M0, M1, S1
             ],
             connections: vec![
@@ -1252,6 +1287,7 @@ impl ChipLibraryBuilder {
                 pos: (250.0, 70.0 + (i as f32 * 110.0)),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             });
             // A[i] -> MUX[0]
             connections.push(Connection {
@@ -1325,6 +1361,7 @@ impl ChipLibraryBuilder {
                 pos: (250.0, 60.0 + (bit as f32 * 140.0)),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             });
             // Word 0 bit -> port 0
             connections.push(Connection {
@@ -1438,60 +1475,70 @@ impl ChipLibraryBuilder {
                 pos: (200.0, 100.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 0: not_a0
             Component {
                 component_type: ComponentType::SubChip(not_idx),
                 pos: (200.0, 200.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 1: not_a1
             Component {
                 component_type: ComponentType::SubChip(and_idx),
                 pos: (380.0, 70.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 2
             Component {
                 component_type: ComponentType::SubChip(and_idx),
                 pos: (540.0, 70.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 3 (Y0)
             Component {
                 component_type: ComponentType::SubChip(and_idx),
                 pos: (380.0, 170.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 4
             Component {
                 component_type: ComponentType::SubChip(and_idx),
                 pos: (540.0, 170.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 5 (Y1)
             Component {
                 component_type: ComponentType::SubChip(and_idx),
                 pos: (380.0, 270.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 6
             Component {
                 component_type: ComponentType::SubChip(and_idx),
                 pos: (540.0, 270.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 7 (Y2)
             Component {
                 component_type: ComponentType::SubChip(and_idx),
                 pos: (380.0, 370.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 8
             Component {
                 component_type: ComponentType::SubChip(and_idx),
                 pos: (540.0, 370.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 9 (Y3)
         ];
 
@@ -1715,24 +1762,28 @@ impl ChipLibraryBuilder {
                     pos: (200.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 0
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (350.0, 200.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 1
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (500.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 2: Q
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (500.0, 200.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // 3: Q_bar
             ],
             connections: vec![
@@ -1844,6 +1895,7 @@ impl ChipLibraryBuilder {
                 pos: (250.0, 150.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![
                 Connection {
@@ -1885,6 +1937,7 @@ impl ChipLibraryBuilder {
                 pos: (250.0, 60.0 + (i as f32 * 100.0)),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             });
             // Data_In[i]
             connections.push(Connection {
@@ -1958,42 +2011,49 @@ impl ChipLibraryBuilder {
                 pos: (150.0, 50.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 0: AND(CS, WE)
             Component {
                 component_type: ComponentType::SubChip(dec_idx),
                 pos: (300.0, 100.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 1: Decoder
             Component {
                 component_type: ComponentType::SubChip(reg_idx),
                 pos: (500.0, 50.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 2: Reg 0
             Component {
                 component_type: ComponentType::SubChip(reg_idx),
                 pos: (500.0, 180.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 3: Reg 1
             Component {
                 component_type: ComponentType::SubChip(reg_idx),
                 pos: (500.0, 310.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 4: Reg 2
             Component {
                 component_type: ComponentType::SubChip(reg_idx),
                 pos: (500.0, 440.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 5: Reg 3
             Component {
                 component_type: ComponentType::SubChip(mux4bit_4to1_idx),
                 pos: (750.0, 200.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }, // 6: MUX4Bit_4to1
         ];
 
@@ -2150,12 +2210,14 @@ impl ChipLibraryBuilder {
                 pos: (240.0, 150.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
             Component {
                 component_type: ComponentType::SubChip(adder4_idx),
                 pos: (540.0, 150.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
         ];
 
@@ -2677,6 +2739,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
     }
 
@@ -2691,6 +2754,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
 
     // Wire inputs to RAM subchip
@@ -2717,6 +2781,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
         connections.push(VisualConnection {
             src_comp_id: 10,
@@ -2747,6 +2812,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
     }
 
@@ -2761,6 +2827,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
 
     for i in 0..9 {
@@ -2786,6 +2853,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
         connections.push(VisualConnection {
             src_comp_id: 30,
@@ -2818,6 +2886,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
     }
 
@@ -2832,6 +2901,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
 
     for i in 0..9 {
@@ -2857,6 +2927,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
         connections.push(VisualConnection {
             src_comp_id: 50,
@@ -2880,6 +2951,7 @@ pub fn create_pure_nand_ram_project() -> ProjectFile {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
         connections.push(VisualConnection {
             src_comp_id: 50,

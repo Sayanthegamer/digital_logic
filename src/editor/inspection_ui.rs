@@ -1,4 +1,4 @@
-use crate::editor::drawing::{render_subchip_chassis, render_subchip_pin_lead};
+use crate::editor::drawing::{render_shared_primitive_component, render_subchip_pin_lead};
 use crate::editor::drawing_shapes::*;
 use crate::editor::math::{Color, RED, Vec2};
 use crate::editor::theme;
@@ -54,8 +54,7 @@ impl Editor {
                     .copied()
                     .unwrap_or(Vec2::ZERO)
             } else if let Some(&vc) = comp_lookup.get(&comp_id) {
-                let (in_c, out_c) =
-                    self.get_component_ports_count_with_width(vc.comp_type, vc.bus_width);
+                let (in_c, out_c) = self.get_component_ports_count_for(vc);
                 if is_input {
                     vc.input_port_pos(port, in_c)
                 } else {
@@ -182,14 +181,12 @@ impl Editor {
             }
         }
 
-        // 3. Draw internal components with visual parity (NAND/TriState/SubChip header + pin leads + labels)
+        // 3. Draw internal components with visual parity (shared component chassis, switches, LEDs, NAND/TriState, pin leads & labels)
         for (comp_idx, comp) in cache.internal_comps.iter().enumerate() {
-            let (inputs_count, outputs_count) =
-                self.get_component_ports_count_with_width(comp.comp_type, comp.bus_width);
+            let (inputs_count, outputs_count) = self.get_component_ports_count_for(comp);
             let screen_pos = self.to_screen_space(comp.pos);
             let screen_width = comp.width * self.canvas.zoom;
             let screen_height = comp.height * self.canvas.zoom;
-            let corner_radius = 6.0 * self.canvas.zoom;
 
             let out_state = self.read_cached_node_raw_state(
                 &TraceNode::CompOutput {
@@ -198,107 +195,78 @@ impl Editor {
                 },
                 cache,
             );
-            let is_active = out_state == 0b10;
-
-            let accent_color = match comp.comp_type {
-                ComponentType::Nand => theme::COMP_NAND.mq(),
-                ComponentType::Clock => theme::ACCENT_PRIMARY.mq(),
-                ComponentType::Input | ComponentType::Output => {
-                    if is_active {
-                        theme::ACCENT_ACTIVE.mq()
-                    } else {
-                        theme::SIGNAL_FLOATING.mq()
-                    }
-                }
-                ComponentType::SubChip(_) => theme::COMP_SUBCHIP.mq(),
-                ComponentType::SevenSegment => theme::COMP_SEVENSEG.mq(),
-                ComponentType::TriStateBuffer => theme::COMP_TRISTATE.mq(),
-                ComponentType::Junction | ComponentType::BusJoiner | ComponentType::BusSplitter => {
-                    theme::SIGNAL_FLOATING.mq()
-                }
+            let in_raw_0 = if inputs_count > 0 {
+                self.read_cached_node_raw_state(
+                    &TraceNode::CompInput {
+                        component_idx: comp_idx,
+                        port_idx: 0,
+                    },
+                    cache,
+                )
+            } else {
+                0b00
+            };
+            let is_active = if comp.comp_type == ComponentType::Output {
+                in_raw_0 == 0b10
+            } else {
+                out_state == 0b10
             };
 
-            match comp.comp_type {
-                ComponentType::Nand => {
-                    draw_nand_gate_shape(
-                        painter,
-                        screen_pos.x,
-                        screen_pos.y,
-                        screen_width,
-                        screen_height,
-                        self.canvas.zoom,
-                        theme::BG_SURFACE.mq(),
-                        accent_color,
-                    );
-                }
-                ComponentType::TriStateBuffer => {
-                    draw_tristate_shape(
-                        painter,
-                        screen_pos.x,
-                        screen_pos.y,
-                        screen_width,
-                        screen_height,
-                        self.canvas.zoom,
-                        theme::BG_SURFACE.mq(),
-                        accent_color,
-                    );
-                }
-                ComponentType::SubChip(_) => {
-                    render_subchip_chassis(
-                        painter,
-                        screen_pos,
-                        screen_width,
-                        screen_height,
-                        self.canvas.zoom,
-                        accent_color,
-                        &comp.label,
-                        inputs_count,
-                        outputs_count,
-                    );
-                }
-                _ => {
-                    draw_rounded_rect(
-                        painter,
-                        screen_pos.x,
-                        screen_pos.y,
-                        screen_width,
-                        screen_height,
-                        corner_radius,
-                        theme::BG_PANEL.mq(),
-                    );
-                    draw_rounded_rect_lines(
-                        painter,
-                        screen_pos.x,
-                        screen_pos.y,
-                        screen_width,
-                        screen_height,
-                        corner_radius,
-                        (1.8 * self.canvas.zoom).max(1.0),
-                        accent_color,
-                    );
-                }
-            }
+            let accent_color =
+                component_accent_color(comp.comp_type, is_active, &self.engine.library, None);
 
-            if !matches!(
+            let bus_val = if matches!(
                 comp.comp_type,
-                ComponentType::SevenSegment | ComponentType::SubChip(_)
+                ComponentType::BusJoiner | ComponentType::BusSplitter
             ) && self.canvas.zoom >= 0.35
             {
-                let font_size = (12.0 * self.canvas.zoom).clamp(6.5, 22.0);
-                let text = if comp.comp_type == ComponentType::Nand {
-                    "&".to_string()
-                } else {
-                    comp.label.clone()
-                };
-                draw_text_centered(
-                    painter,
-                    &text,
-                    screen_pos.x + screen_width * 0.5,
-                    screen_pos.y + screen_height * 0.5,
-                    font_size,
-                    theme::TEXT_PRIMARY.mq(),
-                );
-            }
+                let bw = comp.bus_width();
+                let mut val = 0u64;
+                for b in 0..bw.min(64) {
+                    let raw_b = if comp.comp_type == ComponentType::BusJoiner {
+                        self.read_cached_node_raw_state(
+                            &TraceNode::CompInput {
+                                component_idx: comp_idx,
+                                port_idx: b,
+                            },
+                            cache,
+                        )
+                    } else {
+                        self.read_cached_node_raw_state(
+                            &TraceNode::CompOutput {
+                                component_idx: comp_idx,
+                                port_idx: b,
+                            },
+                            cache,
+                        )
+                    };
+                    if raw_b == 0b10 {
+                        val |= 1u64 << b;
+                    }
+                }
+                Some(val)
+            } else {
+                None
+            };
+            let clk_high = comp.comp_type == ComponentType::Clock && out_state == 0b10;
+
+            render_shared_primitive_component(
+                painter,
+                comp,
+                screen_pos,
+                screen_width,
+                screen_height,
+                self.canvas.zoom,
+                accent_color,
+                inputs_count,
+                outputs_count,
+                is_active,
+                in_raw_0,
+                out_state,
+                clk_high,
+                bus_val,
+                false,
+            );
 
             if self.canvas.zoom < 0.25 {
                 continue;

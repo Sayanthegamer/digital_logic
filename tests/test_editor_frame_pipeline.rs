@@ -51,6 +51,7 @@ fn test_step_frame_zero_latency_and_idle_repaint() {
         clock_period: None,
         bus_width: None,
         color: None,
+        peripheral_cfg: None,
     });
     editor.compile();
 
@@ -132,4 +133,48 @@ fn test_step_frame_zero_latency_and_idle_repaint() {
     // Ensure eframe::App::update is linked and compiles cleanly
     let _: fn(&mut Editor, &egui::Context, &mut eframe::Frame) = <Editor as App>::update;
     let _ = Duration::ZERO;
+}
+
+#[test]
+fn test_multi_zoom_levels_ram_project_and_stress_test_render_cleanly() {
+    let ctx = egui::Context::default();
+    let base_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1280.0, 720.0),
+        )),
+        ..Default::default()
+    };
+
+    // 1. Load Pure-NAND 4-bit RAM project and render at 0.25x, 1.0x, and 2.5x zoom
+    let mut editor = Editor::new();
+    editor.ui.persist_global_library = false;
+    assert!(
+        editor.load_from_path("pure_nand_4bit_ram.logic"),
+        "pure_nand_4bit_ram.logic must load cleanly"
+    );
+    editor.ui.mode = AppMode::Editor;
+    for zoom in [0.25_f32, 1.0_f32, 2.5_f32] {
+        editor.canvas.zoom = zoom;
+        let out = ctx.run(base_input.clone(), |ctx| {
+            editor.step_frame(ctx);
+        });
+        assert!(
+            !out.shapes.is_empty(),
+            "Loaded project must emit shapes cleanly at zoom={zoom}"
+        );
+    }
+
+    // 2. Stress test circuit at multiple zoom levels (same depth=6 used by Debug Suite)
+    editor.generate_stress_test(6);
+    for zoom in [0.25_f32, 1.0_f32, 2.5_f32] {
+        editor.canvas.zoom = zoom;
+        let out = ctx.run(base_input.clone(), |ctx| {
+            editor.step_frame(ctx);
+        });
+        assert!(
+            !out.shapes.is_empty(),
+            "Stress circuit must emit shapes cleanly at zoom={zoom}"
+        );
+    }
 }

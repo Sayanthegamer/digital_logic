@@ -1,3 +1,5 @@
+use super::peripherals::PeripheralConfig;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GateType {
     Nand,
@@ -27,12 +29,37 @@ pub enum ComponentType {
     Junction,
     BusJoiner,
     BusSplitter,
+    Rom,
+    Ram,
+    Display,
+    Keyboard,
+    Uart,
 }
 
 impl ComponentType {
+    pub fn is_peripheral(&self) -> bool {
+        matches!(
+            self,
+            ComponentType::Rom
+                | ComponentType::Ram
+                | ComponentType::Display
+                | ComponentType::Keyboard
+                | ComponentType::Uart
+        )
+    }
+
     pub fn get_port_counts(
         &self,
         bus_width: Option<usize>,
+        library: &[ChipBlueprint],
+    ) -> (usize, usize) {
+        self.get_port_counts_with_cfg(bus_width, None, library)
+    }
+
+    pub fn get_port_counts_with_cfg(
+        &self,
+        bus_width: Option<usize>,
+        peripheral_cfg: Option<&PeripheralConfig>,
         library: &[ChipBlueprint],
     ) -> (usize, usize) {
         match self {
@@ -45,6 +72,19 @@ impl ComponentType {
             ComponentType::Junction => (1, 1),
             ComponentType::BusJoiner => (bus_width.unwrap_or(4), 1),
             ComponentType::BusSplitter => (1, bus_width.unwrap_or(4)),
+            ComponentType::Rom
+            | ComponentType::Ram
+            | ComponentType::Display
+            | ComponentType::Keyboard
+            | ComponentType::Uart => {
+                if let Some(cfg) = peripheral_cfg {
+                    cfg.port_counts()
+                } else if let Some(def) = PeripheralConfig::default_for(*self) {
+                    def.port_counts()
+                } else {
+                    (0, 0)
+                }
+            }
             ComponentType::SubChip(idx) => {
                 if let Some(bp) = library.get(*idx) {
                     (bp.inputs, bp.outputs)
@@ -63,11 +103,21 @@ pub struct Component {
     pub clock_period: Option<usize>, // Localized period in ticks (only for ComponentType::Clock)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bus_width: Option<usize>, // Width of the bus (only for BusJoiner/BusSplitter)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peripheral_cfg: Option<PeripheralConfig>,
 }
 
 impl Component {
     pub fn bus_width(&self) -> usize {
         self.bus_width.unwrap_or(4)
+    }
+
+    pub fn port_counts(&self, library: &[ChipBlueprint]) -> (usize, usize) {
+        self.component_type.get_port_counts_with_cfg(
+            self.bus_width,
+            self.peripheral_cfg.as_ref(),
+            library,
+        )
     }
 }
 

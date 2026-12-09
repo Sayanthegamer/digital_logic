@@ -40,7 +40,7 @@ impl Editor {
         }
         let alpha = (1.0 - (-14.0 * dt.clamp(1e-4, 0.1)).exp()).clamp(0.0, 1.0);
         if let Some(tz) = self.canvas.target_zoom {
-            if (tz - self.canvas.zoom).abs() < 0.002 {
+            if (tz - self.canvas.zoom).abs() < 0.0005 {
                 self.canvas.zoom = tz;
                 self.canvas.target_zoom = None;
             } else {
@@ -48,7 +48,7 @@ impl Editor {
             }
         }
         if let Some(tp) = self.canvas.target_pan {
-            if tp.distance(self.canvas.pan) < 0.5 {
+            if tp.distance(self.canvas.pan) < 0.25 {
                 self.canvas.pan = tp;
                 self.canvas.target_pan = None;
             } else {
@@ -99,18 +99,23 @@ impl Editor {
         if !egui_wants_pointer {
             let scroll = self.canvas.frame_input.scroll_delta_y;
             if scroll != 0.0 {
-                self.canvas.target_pan = None;
-                self.canvas.target_zoom = None;
-                let prev_zoom = self.canvas.zoom;
-                if scroll > 0.0 {
-                    self.canvas.zoom *= 1.15;
+                let factor = if scroll > 0.0 { 1.15 } else { 1.0 / 1.15 };
+                if self.ui.smooth_camera {
+                    let base_zoom = self.canvas.target_zoom.unwrap_or(self.canvas.zoom);
+                    let base_pan = self.canvas.target_pan.unwrap_or(self.canvas.pan);
+                    let new_zoom = (base_zoom * factor).clamp(0.01, 4.0);
+                    let new_pan =
+                        mouse_pos_screen - (mouse_pos_screen - base_pan) * (new_zoom / base_zoom);
+                    self.canvas.target_zoom = Some(new_zoom);
+                    self.canvas.target_pan = Some(new_pan);
                 } else {
-                    self.canvas.zoom /= 1.15;
+                    self.canvas.target_pan = None;
+                    self.canvas.target_zoom = None;
+                    let prev_zoom = self.canvas.zoom;
+                    self.canvas.zoom = (self.canvas.zoom * factor).clamp(0.01, 4.0);
+                    self.canvas.pan = mouse_pos_screen
+                        - (mouse_pos_screen - self.canvas.pan) * (self.canvas.zoom / prev_zoom);
                 }
-                self.canvas.zoom = self.canvas.zoom.clamp(0.01, 4.0);
-
-                self.canvas.pan = mouse_pos_screen
-                    - (mouse_pos_screen - self.canvas.pan) * (self.canvas.zoom / prev_zoom);
             }
         }
     }

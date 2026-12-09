@@ -580,8 +580,33 @@ impl Editor {
 
                             ui.add_space(18.0);
 
-                            // Centered bottom action bar
+                            // Starter gates helper + centered bottom action bar
                             let btn_row_w = if is_compact { content_w } else { 380.0 };
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(btn_row_w, 36.0),
+                                egui::Layout::top_down(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add_sized(
+                                            [btn_row_w, 34.0],
+                                            egui::Button::new(
+                                                egui::RichText::new(
+                                                    "Import Starter Gates (NAND-built)",
+                                                )
+                                                .size(14.0)
+                                                .color(theme::SIGNAL_HIGH.egui()),
+                                            ),
+                                        )
+                                        .on_hover_text(
+                                            "Load AND, OR, XOR, NOT, NOR, and XNOR built from pure NAND gates",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.import_starter_gates();
+                                    }
+                                },
+                            );
+                            ui.add_space(6.0);
                             ui.allocate_ui_with_layout(
                                 egui::vec2(btn_row_w, 44.0),
                                 egui::Layout::left_to_right(egui::Align::Center),

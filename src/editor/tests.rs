@@ -18,6 +18,7 @@ fn test_custom_port_naming_collision() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -29,6 +30,7 @@ fn test_custom_port_naming_collision() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 3,
@@ -40,6 +42,7 @@ fn test_custom_port_naming_collision() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     editor.circuit.components.push(VisualComponent {
@@ -52,6 +55,7 @@ fn test_custom_port_naming_collision() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 5,
@@ -63,6 +67,7 @@ fn test_custom_port_naming_collision() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     editor.circuit.components.push(VisualComponent {
@@ -75,6 +80,7 @@ fn test_custom_port_naming_collision() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     let bp = editor
@@ -105,6 +111,7 @@ fn make_comp(x: f32, y: f32, w: f32, h: f32) -> VisualComponent {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     }
 }
 
@@ -119,6 +126,7 @@ fn make_junction(x: f32, y: f32, w: f32, h: f32) -> VisualComponent {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     }
 }
 
@@ -308,6 +316,7 @@ fn test_save_load_project() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 1,
@@ -418,6 +427,7 @@ fn test_save_load_nested_project() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![],
     });
@@ -433,6 +443,7 @@ fn test_save_load_nested_project() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     let mut temp_path = std::env::temp_dir();
@@ -554,6 +565,7 @@ fn test_bus_compilation_and_propagation() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
     }
 
@@ -568,6 +580,7 @@ fn test_bus_compilation_and_propagation() {
         clock_period: Some(4), // width = 4
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     // BusSplitter (comp ID 5)
@@ -581,6 +594,7 @@ fn test_bus_compilation_and_propagation() {
         clock_period: Some(4), // width = 4
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     // Outputs (comp IDs 6..10)
@@ -595,6 +609,7 @@ fn test_bus_compilation_and_propagation() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
     }
 
@@ -675,6 +690,7 @@ fn test_seven_segment_top_level_port_allocation() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     // 8 Inputs (comp IDs 1..=8)
@@ -689,6 +705,7 @@ fn test_seven_segment_top_level_port_allocation() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
     }
 
@@ -753,6 +770,7 @@ fn test_svg_export() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     // Add Input (comp ID 1)
@@ -766,6 +784,7 @@ fn test_svg_export() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     // Wire them up
@@ -908,6 +927,7 @@ fn test_compile_preserves_input_and_latch_states() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -919,6 +939,7 @@ fn test_compile_preserves_input_and_latch_states() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.connections.push(VisualConnection {
         src_comp_id: 1,
@@ -946,6 +967,7 @@ fn test_compile_preserves_input_and_latch_states() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.compile();
 
@@ -973,6 +995,7 @@ fn test_bus_routing_through_junction() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
     }
 
@@ -987,6 +1010,7 @@ fn test_bus_routing_through_junction() {
         clock_period: None,
         color: None,
         bus_width: Some(4),
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 11,
@@ -998,6 +1022,7 @@ fn test_bus_routing_through_junction() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 12,
@@ -1009,6 +1034,7 @@ fn test_bus_routing_through_junction() {
         clock_period: None,
         color: None,
         bus_width: Some(4),
+        peripheral_cfg: None,
     });
 
     for i in 0..4 {
@@ -1022,6 +1048,7 @@ fn test_bus_routing_through_junction() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
         editor.circuit.connections.push(VisualConnection {
             src_comp_id: i + 1,
@@ -1094,6 +1121,7 @@ fn test_global_library_move_and_delete_remaps_subchips() {
             pos: (0.0, 0.0),
             clock_period: None,
             bus_width: None,
+            peripheral_cfg: None,
         }],
         connections: vec![],
     };
@@ -1121,6 +1149,7 @@ fn test_global_library_move_and_delete_remaps_subchips() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     // Move ChipA (ungrouped index 0) into Folder1 (folder 0)
@@ -1161,12 +1190,14 @@ fn test_cyclic_junction_inspection_does_not_stack_overflow() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
             crate::engine::Component {
                 component_type: ComponentType::Junction,
                 pos: (50.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             },
         ],
         connections: vec![
@@ -1203,6 +1234,7 @@ fn test_cyclic_junction_inspection_does_not_stack_overflow() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.compile();
 
@@ -1259,6 +1291,7 @@ fn test_auto_arrange_recomputes_wire_offsets_and_eliminates_bus_crossings() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     for i in 0..8 {
@@ -1272,6 +1305,7 @@ fn test_auto_arrange_recomputes_wire_offsets_and_eliminates_bus_crossings() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
         editor.circuit.connections.push(VisualConnection {
             src_comp_id: i + 1,
@@ -1292,6 +1326,7 @@ fn test_auto_arrange_recomputes_wire_offsets_and_eliminates_bus_crossings() {
             clock_period: None,
             color: None,
             bus_width: None,
+            peripheral_cfg: None,
         });
         editor.circuit.connections.push(VisualConnection {
             src_comp_id: 100,
@@ -1359,6 +1394,7 @@ fn test_obstacle_avoiding_wire_detour_routes_around_intermediate_component() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 2,
@@ -1370,6 +1406,7 @@ fn test_obstacle_avoiding_wire_detour_routes_around_intermediate_component() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
     editor.circuit.components.push(VisualComponent {
         id: 3,
@@ -1381,6 +1418,7 @@ fn test_obstacle_avoiding_wire_detour_routes_around_intermediate_component() {
         clock_period: None,
         color: None,
         bus_width: None,
+        peripheral_cfg: None,
     });
 
     let conn = VisualConnection {
@@ -1429,6 +1467,7 @@ fn test_import_from_project_with_non_empty_folders_preserves_flat_indices() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![],
         }],
@@ -1448,12 +1487,14 @@ fn test_import_from_project_with_non_empty_folders_preserves_flat_indices() {
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 crate::engine::Component {
                     component_type: ComponentType::Nand,
                     pos: (50.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
             ],
             connections: vec![],
@@ -1469,6 +1510,7 @@ fn test_import_from_project_with_non_empty_folders_preserves_flat_indices() {
                 pos: (0.0, 0.0),
                 clock_period: None,
                 bus_width: None,
+                peripheral_cfg: None,
             }],
             connections: vec![],
         },

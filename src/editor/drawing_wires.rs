@@ -42,62 +42,31 @@ impl Editor {
             self.canvas.zoom,
         );
 
+        let mut scratch_borrow = self.canvas.render_scratch.borrow_mut();
+        scratch_borrow.clear();
+        let scratch = &mut *scratch_borrow;
+
         // Fast Path: When zoomed out (< 0.38) or when the wire has no crossing bridge-arc gaps,
-        // emit a single batched `egui::Shape::line` polyline instead of tessellating per-segment circles.
+        // emit a single batched polyline (or dashed polyline for Floating 0b00) without alloc churn.
         if self.canvas.zoom < 0.38 || gaps.is_empty() {
-            let mut raw_points = Vec::with_capacity(segments.len() + 1);
-            for (idx, &(a, b)) in segments.iter().enumerate() {
-                if idx == 0 {
-                    raw_points.push(a);
-                }
-                if a.distance(b) > 0.25 {
-                    raw_points.push(b);
-                }
-            }
-            let poly_points: Vec<egui::Pos2> = if self.canvas.zoom >= 0.38 && raw_points.len() >= 3
-            {
-                let chamfer = 3.0 * self.canvas.zoom;
-                let mut out = Vec::with_capacity(raw_points.len() * 2);
-                out.push(egui::pos2(raw_points[0].x, raw_points[0].y));
-                for i in 1..(raw_points.len() - 1) {
-                    let prev = raw_points[i - 1];
-                    let curr = raw_points[i];
-                    let next = raw_points[i + 1];
-                    let d_in = curr.distance(prev);
-                    let d_out = next.distance(curr);
-                    let c = chamfer.min(d_in * 0.35).min(d_out * 0.35);
-                    if c >= 1.2 {
-                        let p_before = curr + (prev - curr) / d_in * c;
-                        let p_after = curr + (next - curr) / d_out * c;
-                        out.push(egui::pos2(p_before.x, p_before.y));
-                        out.push(egui::pos2(p_after.x, p_after.y));
-                    } else {
-                        out.push(egui::pos2(curr.x, curr.y));
-                    }
-                }
-                let last = *raw_points.last().unwrap();
-                out.push(egui::pos2(last.x, last.y));
-                out
-            } else {
-                raw_points
-                    .into_iter()
-                    .map(|p| egui::pos2(p.x, p.y))
-                    .collect()
-            };
+            Self::build_chamfered_polyline_from_segments(
+                &segments,
+                self.canvas.zoom,
+                &mut scratch.raw_points,
+                &mut scratch.poly_points,
+            );
 
-            if (is_active || is_selected) && self.canvas.zoom >= 0.35 {
-                let glow_base = if is_selected {
-                    theme::ACCENT_PRIMARY.mq_with_alpha(0.4)
-                } else {
-                    color
-                };
-                let glow_color = Color::new(glow_base.r, glow_base.g, glow_base.b, 0.2);
-                let glow_thickness =
-                    thickness + (if is_selected { 6.0 } else { 4.0 }) * self.canvas.zoom;
-                draw_polyline(painter, poly_points.clone(), glow_thickness, glow_color);
-            }
-
-            draw_polyline(painter, poly_points, thickness, color);
+            Self::emit_wire_stroke_polyline(
+                painter,
+                &scratch.poly_points,
+                thickness,
+                color,
+                wire_state,
+                self.canvas.zoom,
+                is_active,
+                is_selected,
+                &mut scratch.dashed_shapes,
+            );
 
             if self.canvas.zoom >= 0.35 {
                 let port_radius = 4.0 * self.canvas.zoom;
@@ -107,7 +76,7 @@ impl Editor {
                         tgt_pos.x,
                         tgt_pos.y,
                         port_radius + 2.0 * self.canvas.zoom,
-                        theme::ACCENT_PRIMARY.mq_with_alpha(0.2),
+                        Color::new(color.r, color.g, color.b, 0.25),
                     );
                 }
                 draw_circle_filled(painter, tgt_pos.x, tgt_pos.y, port_radius, color);
@@ -121,10 +90,6 @@ impl Editor {
             }
             return;
         }
-
-        let mut scratch_borrow = self.canvas.render_scratch.borrow_mut();
-        scratch_borrow.clear();
-        let scratch = &mut *scratch_borrow;
 
         for &(a, b) in &segments {
             let line_vec = b - a;
@@ -179,9 +144,10 @@ impl Editor {
                 current_t = current_t.max(h1);
 
                 let center_t = (h0 + h1) / 2.0;
-                let radius = ((h1 - h0) / 2.0).min(8.0 * self.canvas.zoom);
+                let half_span = (h1 - h0) / 2.0;
+                let radius = half_span.min(8.0 * self.canvas.zoom);
                 let center = a + dir * center_t;
-                scratch.bridge_arcs.push((center, radius, dir));
+                scratch.bridge_arcs.push((center, radius, dir, half_span));
             }
             if current_t < len {
                 scratch.visible_intervals.push((current_t, len));
@@ -198,41 +164,64 @@ impl Editor {
             }
         }
 
-        // Active glow bloom effect under active wires
-        if is_active || is_selected {
-            let glow_color = if is_selected {
-                theme::ACCENT_PRIMARY.mq_with_alpha(0.4)
-            } else {
-                color
-            };
-            let glow_color = Color::new(glow_color.r, glow_color.g, glow_color.b, 0.2);
-            let glow_thickness =
-                thickness + (if is_selected { 6.0 } else { 4.0 }) * self.canvas.zoom;
-            for &(p1, p2, draw_start, draw_end) in &scratch.final_segments {
-                if draw_start {
-                    draw_circle_filled(painter, p1.x, p1.y, glow_thickness / 2.0, glow_color);
-                }
-                if draw_end {
-                    draw_circle_filled(painter, p2.x, p2.y, glow_thickness / 2.0, glow_color);
-                }
-                draw_line_seg(painter, p1.x, p1.y, p2.x, p2.y, glow_thickness, glow_color);
+        // Emit contiguous wire chains using identical chamfered polylines as the fast path.
+        let seg_count = scratch.final_segments.len();
+        let mut idx = 0;
+        while idx < seg_count {
+            scratch.raw_points.clear();
+            let first = scratch.final_segments[idx];
+            scratch.raw_points.push(first.0);
+            if first.0.distance(first.1) > 0.25 {
+                scratch.raw_points.push(first.1);
             }
-            for &(center, radius, dir) in &scratch.bridge_arcs {
-                Self::draw_bridge_arc(painter, center, radius, dir, glow_thickness, glow_color);
+            let mut prev_end = first.1;
+            idx += 1;
+            while idx < seg_count {
+                let next = scratch.final_segments[idx];
+                if prev_end.distance(next.0) > 0.25 {
+                    break;
+                }
+                if prev_end.distance(next.1) > 0.25 {
+                    scratch.raw_points.push(next.1);
+                }
+                prev_end = next.1;
+                idx += 1;
             }
+            Self::chamfer_raw_points(
+                &scratch.raw_points,
+                self.canvas.zoom,
+                &mut scratch.poly_points,
+            );
+            Self::emit_wire_stroke_polyline(
+                painter,
+                &scratch.poly_points,
+                thickness,
+                color,
+                wire_state,
+                self.canvas.zoom,
+                is_active,
+                is_selected,
+                &mut scratch.dashed_shapes,
+            );
         }
 
-        for &(p1, p2, draw_start, draw_end) in &scratch.final_segments {
-            if draw_start {
-                draw_circle_filled(painter, p1.x, p1.y, thickness / 2.0, color);
-            }
-            if draw_end {
-                draw_circle_filled(painter, p2.x, p2.y, thickness / 2.0, color);
-            }
-            draw_line_seg(painter, p1.x, p1.y, p2.x, p2.y, thickness, color);
-        }
-        for &(center, radius, dir) in &scratch.bridge_arcs {
-            Self::draw_bridge_arc(painter, center, radius, dir, thickness, color);
+        // Render crossing bridge arcs as single smooth polylines with a dark knockout behind each hop.
+        for &(center, radius, dir, half_span) in &scratch.bridge_arcs {
+            Self::draw_bridge_arc(
+                painter,
+                center,
+                radius,
+                dir,
+                half_span,
+                thickness,
+                color,
+                wire_state,
+                self.canvas.zoom,
+                is_active,
+                is_selected,
+                &mut scratch.poly_points,
+                &mut scratch.dashed_shapes,
+            );
         }
 
         // Draw concentric terminal circle/indicator at target
@@ -243,7 +232,7 @@ impl Editor {
                 tgt_pos.x,
                 tgt_pos.y,
                 port_radius + 2.0 * self.canvas.zoom,
-                theme::ACCENT_PRIMARY.mq_with_alpha(0.2),
+                Color::new(color.r, color.g, color.b, 0.25),
             );
         }
         draw_circle_filled(painter, tgt_pos.x, tgt_pos.y, port_radius, color);
@@ -256,13 +245,116 @@ impl Editor {
         );
     }
 
+    pub(crate) fn build_chamfered_polyline_from_segments(
+        segments: &[(Vec2, Vec2)],
+        zoom: f32,
+        raw_points: &mut Vec<Vec2>,
+        out_points: &mut Vec<egui::Pos2>,
+    ) {
+        raw_points.clear();
+        for (idx, &(a, b)) in segments.iter().enumerate() {
+            if idx == 0 {
+                raw_points.push(a);
+            }
+            if a.distance(b) > 0.25 {
+                raw_points.push(b);
+            }
+        }
+        if raw_points.len() == 1
+            && let Some(&(_, b)) = segments.last()
+            && raw_points[0].distance(b) > 0.01
+        {
+            raw_points.push(b);
+        }
+        Self::chamfer_raw_points(raw_points, zoom, out_points);
+    }
+
+    fn chamfer_raw_points(raw_points: &[Vec2], zoom: f32, out: &mut Vec<egui::Pos2>) {
+        out.clear();
+        if raw_points.is_empty() {
+            return;
+        }
+        if zoom >= 0.38 && raw_points.len() >= 3 {
+            let chamfer = 3.0 * zoom;
+            out.reserve(raw_points.len() * 2);
+            out.push(egui::pos2(raw_points[0].x, raw_points[0].y));
+            for i in 1..(raw_points.len() - 1) {
+                let prev = raw_points[i - 1];
+                let curr = raw_points[i];
+                let next = raw_points[i + 1];
+                let d_in = curr.distance(prev);
+                let d_out = next.distance(curr);
+                let c = chamfer.min(d_in * 0.35).min(d_out * 0.35);
+                if c >= 1.2 {
+                    let p_before = curr + (prev - curr) / d_in * c;
+                    let p_after = curr + (next - curr) / d_out * c;
+                    out.push(egui::pos2(p_before.x, p_before.y));
+                    out.push(egui::pos2(p_after.x, p_after.y));
+                } else {
+                    out.push(egui::pos2(curr.x, curr.y));
+                }
+            }
+            let last = *raw_points.last().unwrap();
+            out.push(egui::pos2(last.x, last.y));
+        } else {
+            out.extend(raw_points.iter().map(|p| egui::pos2(p.x, p.y)));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_wire_stroke_polyline(
+        painter: &egui::Painter,
+        points: &[egui::Pos2],
+        thickness: f32,
+        color: Color,
+        wire_state: u8,
+        zoom: f32,
+        is_active: bool,
+        is_selected: bool,
+        dashed_shapes: &mut Vec<egui::Shape>,
+    ) {
+        if points.len() < 2 {
+            return;
+        }
+        if (is_active || is_selected) && zoom >= 0.35 {
+            let glow_base = if is_selected && wire_state != 0b11 {
+                theme::ACCENT_PRIMARY.mq()
+            } else {
+                color
+            };
+            let outer_color = Color::new(glow_base.r, glow_base.g, glow_base.b, 0.14);
+            let outer_thickness = thickness + (if is_selected { 7.5 } else { 5.5 }) * zoom;
+            draw_polyline_ref(painter, points, outer_thickness, outer_color);
+            if is_selected {
+                let sel_color = Color::new(glow_base.r, glow_base.g, glow_base.b, 0.28);
+                draw_polyline_ref(painter, points, thickness + 2.6 * zoom, sel_color);
+            }
+        }
+
+        if wire_state == 0b00 && zoom >= 0.45 {
+            let dash = (5.5 * zoom).max(2.5);
+            let gap = (4.0 * zoom).max(2.0);
+            draw_dashed_polyline(painter, points, thickness, color, dash, gap, dashed_shapes);
+        } else {
+            draw_polyline_ref(painter, points, thickness, color);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn draw_bridge_arc(
         painter: &egui::Painter,
         center: Vec2,
         radius: f32,
         dir: Vec2,
+        half_span: f32,
         thickness: f32,
         wire_color: Color,
+        wire_state: u8,
+        zoom: f32,
+        is_active: bool,
+        is_selected: bool,
+        poly_points: &mut Vec<egui::Pos2>,
+        dashed_shapes: &mut Vec<egui::Shape>,
     ) {
         let segments = 12 + (radius / 5.0) as usize;
 
@@ -271,15 +363,41 @@ impl Editor {
             normal = -normal;
         }
 
-        for i in 0..segments {
-            let t0 = std::f32::consts::PI * (i as f32 / segments as f32);
-            let t1 = std::f32::consts::PI * ((i + 1) as f32 / segments as f32);
-
-            let p0 = center - dir * (radius * t0.cos()) + normal * (radius * t0.sin());
-            let p1 = center - dir * (radius * t1.cos()) + normal * (radius * t1.sin());
-
-            draw_line_seg(painter, p0.x, p0.y, p1.x, p1.y, thickness, wire_color);
+        poly_points.clear();
+        poly_points.reserve(segments + 3);
+        if half_span > radius + 0.25 {
+            let p_start = center - dir * half_span;
+            poly_points.push(egui::pos2(p_start.x, p_start.y));
         }
+        for i in 0..=segments {
+            let t = std::f32::consts::PI * (i as f32 / segments as f32);
+            let p = center - dir * (radius * t.cos()) + normal * (radius * t.sin());
+            poly_points.push(egui::pos2(p.x, p.y));
+        }
+        if half_span > radius + 0.25 {
+            let p_end = center + dir * half_span;
+            poly_points.push(egui::pos2(p_end.x, p_end.y));
+        }
+
+        // 2px dark knockout stroke underneath the arc so crossings separate crisply.
+        let knockout_thickness = thickness + (4.0 * zoom).max(2.0);
+        draw_polyline_ref(
+            painter,
+            poly_points,
+            knockout_thickness,
+            theme::BG_CANVAS.mq(),
+        );
+        Self::emit_wire_stroke_polyline(
+            painter,
+            poly_points,
+            thickness,
+            wire_color,
+            wire_state,
+            zoom,
+            is_active,
+            is_selected,
+            dashed_shapes,
+        );
     }
 
     pub(crate) fn hit_test_manhattan_wire(

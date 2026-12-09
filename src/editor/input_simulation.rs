@@ -2,13 +2,48 @@ use super::Editor;
 use crate::engine::worker::SimCommand;
 
 impl Editor {
-    pub fn run_simulation_ticks(&mut self) {
-        if let Some(ref worker) = self.engine.worker {
+    pub fn sync_worker_controls(&mut self) {
+        let Some(ref worker) = self.engine.worker else {
+            return;
+        };
+        if self.engine.last_sent_playing != Some(self.engine.is_playing) {
             worker.send(SimCommand::SetPlaying(self.engine.is_playing));
+            self.engine.last_sent_playing = Some(self.engine.is_playing);
+        }
+        let target_limit_hz: Option<u32> = if self.engine.sim_speed_tps >= 2_500_000.0 {
+            None
+        } else {
+            Some(self.engine.sim_speed_tps.round().clamp(1.0, 2_500_000.0) as u32)
+        };
+        if self.engine.last_sent_ticks_per_frame != Some(self.engine.ticks_per_frame) {
             worker.send(SimCommand::SetTicksPerFrame(self.engine.ticks_per_frame));
-            if let Some(snap) = worker.latest_snapshot() {
+            self.engine.last_sent_ticks_per_frame = Some(self.engine.ticks_per_frame);
+        }
+        if self.engine.last_sent_speed_limit_hz != Some(target_limit_hz) {
+            worker.send(SimCommand::SetSpeedLimit(target_limit_hz));
+            self.engine.last_sent_speed_limit_hz = Some(target_limit_hz);
+        }
+        if self.engine.last_sent_execution_mode != Some(self.engine.execution_mode) {
+            worker.send(SimCommand::SetExecutionMode(self.engine.execution_mode));
+            self.engine.last_sent_execution_mode = Some(self.engine.execution_mode);
+        }
+    }
+
+    pub fn run_simulation_ticks(&mut self) {
+        if self.engine.worker.is_some() {
+            self.sync_worker_controls();
+            if let Some(snap) = self
+                .engine
+                .worker
+                .as_ref()
+                .and_then(|w| w.latest_snapshot())
+            {
                 self.engine.sim_tick_counter = snap.sim_tick_counter as usize;
                 self.engine.propagation_error = snap.propagation_error.clone();
+                if snap.debug_stop.is_some() && self.engine.is_playing {
+                    self.engine.is_playing = false;
+                    self.engine.last_sent_playing = Some(false);
+                }
                 self.engine.latest_snapshot = Some(snap);
             }
             return;

@@ -30,24 +30,28 @@ impl Editor {
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 crate::engine::Component {
                     component_type: ComponentType::Nand,
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 crate::engine::Component {
                     component_type: ComponentType::Nand,
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
                 crate::engine::Component {
                     component_type: ComponentType::Nand,
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 },
             ],
             connections: vec![
@@ -149,6 +153,7 @@ impl Editor {
                     pos: (0.0, 0.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 });
 
                 // Chain them together: ChipInput(0) -> Sub0(0), Sub0(Out) -> Sub1(0) ...
@@ -240,6 +245,7 @@ impl Editor {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
         let package_id = self.circuit.next_component_id;
         self.circuit.next_component_id += 1;
@@ -255,6 +261,7 @@ impl Editor {
             clock_period: Some(2),
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
         let clock1_id = self.circuit.next_component_id;
         self.circuit.next_component_id += 1;
@@ -269,6 +276,7 @@ impl Editor {
             clock_period: Some(3),
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
         let clock2_id = self.circuit.next_component_id;
         self.circuit.next_component_id += 1;
@@ -325,6 +333,7 @@ impl Editor {
                 clock_period: None,
                 bus_width: None,
                 color: None,
+                peripheral_cfg: None,
             });
             self.circuit.next_component_id += 1;
         }
@@ -365,6 +374,7 @@ impl Editor {
             clock_period: None,
             bus_width: None,
             color: None,
+            peripheral_cfg: None,
         });
 
         self.circuit.connections.push(VisualConnection {

@@ -32,6 +32,9 @@ impl Editor {
             {
                 let curr_val = self.read_gate_state(gate_idx);
                 self.set_input_and_sync(gate_idx, !curr_val);
+            } else if comp_type == Some(ComponentType::Display) {
+                self.ui.active_monitor_display_id = Some(comp_id);
+                self.ui.show_hardware_monitor = true;
             }
         }
 
@@ -74,14 +77,8 @@ impl Editor {
                         self.get_component(conn.src_comp_id),
                         self.get_component(conn.tgt_comp_id),
                     ) {
-                        let (_, outputs) = self.get_component_ports_count_with_width(
-                            src.comp_type,
-                            Some(src.bus_width()),
-                        );
-                        let (inputs, _) = self.get_component_ports_count_with_width(
-                            tgt.comp_type,
-                            Some(tgt.bus_width()),
-                        );
+                        let (_, outputs) = self.get_component_ports_count_for(src);
+                        let (inputs, _) = self.get_component_ports_count_for(tgt);
                         let src_pos = src.output_port_pos(conn.src_port, outputs);
                         let tgt_pos = tgt.input_port_pos(conn.tgt_port, inputs);
 

@@ -1,8 +1,13 @@
+use super::peripherals::{
+    MemoryWindow, PeripheralConfig, PeripheralDevice, PeripheralKind, RGBA_BLACK, UART_RING_CAP,
+    decode_pixel_color, read_bits_from_gates,
+};
 use super::sleep::SleepDomain;
 use super::storage::{NO_SOURCE, SoAGateStorage};
 use super::types::*;
 use fixedbitset::FixedBitSet;
 use rayon::prelude::*;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -14,12 +19,20 @@ pub struct Simulator {
     pub sleeping_gates: FixedBitSet,
     /// O(1) bitset marking gates that act as `control_gate` for at least one `SleepDomain`.
     pub sleep_control_gates: FixedBitSet,
+    /// Attached motherboard peripherals (ROM, RAM, Display, Keyboard, UART) coupled via boundary gates.
+    pub peripherals: Vec<PeripheralDevice>,
+    /// O(1) bitset marking `GateType::Output` sink gates belonging to a `PeripheralDevice`.
+    pub peripheral_trigger_gates: FixedBitSet,
+    /// Maps boundary input gate index -> index into `self.peripherals`.
+    pub gate_to_peripheral: HashMap<usize, usize>,
     /// Reusable scratch buffers to eliminate per-tick heap allocations in `propagate_events`.
     scratch_queue: Vec<usize>,
     scratch_updates: Vec<(usize, u8)>,
     scratch_par_updates: Vec<Option<(usize, u8)>>,
     scratch_next_enqueues: Vec<usize>,
     scratch_dep_buf: Vec<usize>,
+    scratch_dirty_peripherals: Vec<usize>,
+    scratch_dirty_peripheral_set: FixedBitSet,
 }
 
 impl Default for Simulator {
@@ -37,11 +50,16 @@ impl Simulator {
             sleep_domains: Vec::new(),
             sleeping_gates: FixedBitSet::new(),
             sleep_control_gates: FixedBitSet::new(),
+            peripherals: Vec::new(),
+            peripheral_trigger_gates: FixedBitSet::new(),
+            gate_to_peripheral: HashMap::new(),
             scratch_queue: Vec::new(),
             scratch_updates: Vec::new(),
             scratch_par_updates: Vec::new(),
             scratch_next_enqueues: Vec::new(),
             scratch_dep_buf: Vec::new(),
+            scratch_dirty_peripherals: Vec::new(),
+            scratch_dirty_peripheral_set: FixedBitSet::new(),
         }
     }
 
@@ -51,11 +69,16 @@ impl Simulator {
         self.sleep_domains.clear();
         self.sleeping_gates.clear();
         self.sleep_control_gates.clear();
+        self.peripherals.clear();
+        self.peripheral_trigger_gates.clear();
+        self.gate_to_peripheral.clear();
         self.scratch_queue.clear();
         self.scratch_updates.clear();
         self.scratch_par_updates.clear();
         self.scratch_next_enqueues.clear();
         self.scratch_dep_buf.clear();
+        self.scratch_dirty_peripherals.clear();
+        self.scratch_dirty_peripheral_set.clear();
     }
 
     #[inline]
@@ -257,6 +280,12 @@ impl Simulator {
     /// Sets the value of an Input gate.
     /// If the state changes, enqueues all dependents for evaluation without heap allocation.
     pub fn set_input(&mut self, gate_idx: usize, value: bool) {
+        self.set_input_raw(gate_idx, if value { 0b10 } else { 0b01 });
+    }
+
+    /// Sets the raw 4-state signal (`0b00` Floating, `0b01` Low, `0b10` High, `0b11` Contention)
+    /// of an Input gate, enabling tri-state peripheral outputs (e.g. ROM/RAM Hi-Z when `OE != 1`).
+    pub fn set_input_raw(&mut self, gate_idx: usize, new_state: u8) {
         assert!(
             self.nodes.contains(gate_idx),
             "Gate index out of bounds: {}",
@@ -267,8 +296,8 @@ impl Simulator {
             "Cannot set input on a non-Input gate: {:?}",
             self.nodes.gate_types[gate_idx]
         );
+        assert!(new_state <= 0b11, "Invalid 4-state signal: {}", new_state);
 
-        let new_state = if value { 0b10 } else { 0b01 };
         if self.nodes.states[gate_idx] != new_state {
             self.nodes.states[gate_idx] = new_state;
 
@@ -276,6 +305,620 @@ impl Simulator {
             self.sync_sleep_domains_for_control_gate(gate_idx, new_state);
 
             self.enqueue_dependents(gate_idx);
+        }
+    }
+
+    /// Allocates boundary sink (`GateType::Output`) and driver (`GateType::Input`) gates
+    /// for a peripheral device and registers its O(1) trigger bitset entries.
+    pub fn register_peripheral(&mut self, visual_id: usize, cfg: &PeripheralConfig) -> usize {
+        let cfg = cfg.sanitized();
+        let (in_count, out_count) = cfg.port_counts();
+        let mut input_gates = Vec::with_capacity(in_count);
+        for _ in 0..in_count {
+            input_gates.push(self.add_gate(GateType::Output));
+        }
+        let mut output_gates = Vec::with_capacity(out_count);
+        let init_out_state = match cfg {
+            PeripheralConfig::Rom { .. } | PeripheralConfig::Ram { .. } => 0b00,
+            _ => 0b01,
+        };
+        for _ in 0..out_count {
+            let g = self.add_gate(GateType::Input);
+            self.nodes.states[g] = init_out_state;
+            output_gates.push(g);
+        }
+
+        let p_idx = self.peripherals.len();
+        for &g in &input_gates {
+            if g >= self.peripheral_trigger_gates.len() {
+                self.peripheral_trigger_gates
+                    .grow((g + 64).max(self.peripheral_trigger_gates.len() * 2));
+            }
+            self.peripheral_trigger_gates.insert(g);
+            self.gate_to_peripheral.insert(g, p_idx);
+        }
+
+        self.peripherals.push(PeripheralDevice::from_config(
+            visual_id,
+            &cfg,
+            input_gates,
+            output_gates,
+        ));
+        p_idx
+    }
+
+    pub fn rebuild_peripheral_trigger_gates(&mut self) {
+        self.peripheral_trigger_gates.clear();
+        self.gate_to_peripheral.clear();
+        for (p_idx, p) in self.peripherals.iter().enumerate() {
+            for &g in &p.input_gates {
+                if g >= self.peripheral_trigger_gates.len() {
+                    self.peripheral_trigger_gates
+                        .grow((g + 64).max(self.peripheral_trigger_gates.len() * 2));
+                }
+                self.peripheral_trigger_gates.insert(g);
+                self.gate_to_peripheral.insert(g, p_idx);
+            }
+        }
+    }
+
+    pub fn find_peripheral(&self, comp_id: usize) -> Option<&PeripheralDevice> {
+        self.peripherals.iter().find(|p| p.visual_id == comp_id)
+    }
+
+    pub fn find_peripheral_mut(&mut self, comp_id: usize) -> Option<&mut PeripheralDevice> {
+        self.peripherals.iter_mut().find(|p| p.visual_id == comp_id)
+    }
+
+    pub fn remove_peripheral(&mut self, comp_id: usize) -> Option<PeripheralDevice> {
+        let pos = self
+            .peripherals
+            .iter()
+            .position(|p| p.visual_id == comp_id)?;
+        let removed = self.peripherals.remove(pos);
+        self.rebuild_peripheral_trigger_gates();
+        Some(removed)
+    }
+
+    pub fn write_peripheral_memory(&mut self, comp_id: usize, offset: usize, words: &[u32]) {
+        if let Some(p_idx) = self.peripherals.iter().position(|p| p.visual_id == comp_id) {
+            self.peripherals[p_idx].write_memory(offset, words);
+            if let PeripheralKind::Rom { last_addr, .. } | PeripheralKind::Ram { last_addr, .. } =
+                &mut self.peripherals[p_idx].kind
+            {
+                *last_addr = None;
+            }
+            self.evaluate_peripheral_combinational(p_idx);
+        }
+    }
+
+    pub fn set_keyboard_mask(&mut self, comp_id: usize, mask: u16) {
+        if let Some(p_idx) = self.peripherals.iter().position(|p| p.visual_id == comp_id) {
+            if let PeripheralKind::Keyboard { ref mut key_mask } = self.peripherals[p_idx].kind {
+                *key_mask = mask;
+            }
+            self.evaluate_peripheral(p_idx);
+        }
+    }
+
+    pub fn clear_display(&mut self, comp_id: usize) {
+        if let Some(p) = self.find_peripheral_mut(comp_id)
+            && matches!(p.kind, PeripheralKind::Display { .. })
+        {
+            p.clear_memory();
+        }
+    }
+
+    pub fn clear_uart(&mut self, comp_id: usize) {
+        if let Some(p) = self.find_peripheral_mut(comp_id)
+            && matches!(p.kind, PeripheralKind::UartTx { .. })
+        {
+            p.clear_memory();
+        }
+    }
+
+    pub fn read_memory_window(
+        &self,
+        comp_id: usize,
+        start: usize,
+        len: usize,
+    ) -> Option<MemoryWindow> {
+        self.find_peripheral(comp_id)
+            .and_then(|p| p.read_memory_window(start, len))
+    }
+
+    /// Evaluates combinational read outputs (ROM / RAM / Keyboard) without triggering rising-edge writes.
+    fn evaluate_peripheral_combinational(&mut self, p_idx: usize) {
+        let mut updates = [(0usize, 0u8); 32];
+        let mut update_count = 0usize;
+
+        {
+            let states = &self.nodes.states;
+            let p = &mut self.peripherals[p_idx];
+            match &mut p.kind {
+                PeripheralKind::Rom {
+                    addr_bits,
+                    data_bits,
+                    memory,
+                    last_addr,
+                } => {
+                    let ab = *addr_bits as usize;
+                    let db = (*data_bits as usize).min(p.output_gates.len()).min(32);
+                    let oe = p
+                        .input_gates
+                        .get(ab)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    if oe == 0b10 {
+                        let mask = (1usize << *addr_bits) - 1;
+                        let addr =
+                            read_bits_from_gates(states, &p.input_gates[..ab]) as usize & mask;
+                        *last_addr = Some(addr);
+                        let word = memory.get(addr).copied().unwrap_or(0);
+                        for (b, &out_g) in p.output_gates[..db].iter().enumerate() {
+                            updates[update_count] =
+                                (out_g, if ((word >> b) & 1) != 0 { 0b10 } else { 0b01 });
+                            update_count += 1;
+                        }
+                    } else {
+                        for &out_g in &p.output_gates[..db] {
+                            updates[update_count] = (out_g, 0b00);
+                            update_count += 1;
+                        }
+                    }
+                }
+                PeripheralKind::Ram {
+                    addr_bits,
+                    data_bits,
+                    memory,
+                    last_addr,
+                } => {
+                    let ab = *addr_bits as usize;
+                    let db = (*data_bits as usize).min(p.output_gates.len()).min(32);
+                    let oe = p
+                        .input_gates
+                        .get(ab + *data_bits as usize + 1)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    if oe == 0b10 {
+                        let mask = (1usize << *addr_bits) - 1;
+                        let addr =
+                            read_bits_from_gates(states, &p.input_gates[..ab]) as usize & mask;
+                        *last_addr = Some(addr);
+                        let word = memory.get(addr).copied().unwrap_or(0);
+                        for (b, &out_g) in p.output_gates[..db].iter().enumerate() {
+                            updates[update_count] =
+                                (out_g, if ((word >> b) & 1) != 0 { 0b10 } else { 0b01 });
+                            update_count += 1;
+                        }
+                    } else {
+                        for &out_g in &p.output_gates[..db] {
+                            updates[update_count] = (out_g, 0b00);
+                            update_count += 1;
+                        }
+                    }
+                }
+                PeripheralKind::Keyboard { key_mask } => {
+                    let n = p.output_gates.len().min(16);
+                    for (b, &out_g) in p.output_gates[..n].iter().enumerate() {
+                        updates[update_count] = (
+                            out_g,
+                            if ((*key_mask >> b) & 1) != 0 {
+                                0b10
+                            } else {
+                                0b01
+                            },
+                        );
+                        update_count += 1;
+                    }
+                }
+                PeripheralKind::Display { .. } | PeripheralKind::UartTx { .. } => {}
+            }
+        }
+
+        for &(g, st) in &updates[..update_count] {
+            if self.nodes.contains(g) {
+                self.set_input_raw(g, st);
+            }
+        }
+    }
+
+    pub fn evaluate_peripheral_public(&mut self, p_idx: usize) {
+        if p_idx < self.peripherals.len() {
+            self.evaluate_peripheral(p_idx);
+        }
+    }
+
+    /// Zero-queue peripheral evaluator for Turbo Fast-Path / Cranelift JIT.
+    /// Writes peripheral outputs directly to `self.nodes.states` without touching `event_queue`
+    /// or `in_queue`, and returns `true` iff any output gate state changed.
+    #[inline]
+    pub fn evaluate_peripheral_turbo(&mut self, p_idx: usize) -> bool {
+        if p_idx >= self.peripherals.len() {
+            return false;
+        }
+        let states = &mut self.nodes.states;
+        let p = &mut self.peripherals[p_idx];
+        match &mut p.kind {
+            PeripheralKind::Rom {
+                addr_bits,
+                data_bits,
+                memory,
+                last_addr,
+            } => {
+                let ab = *addr_bits as usize;
+                let db = (*data_bits as usize).min(p.output_gates.len()).min(32);
+                let oe = p
+                    .input_gates
+                    .get(ab)
+                    .and_then(|&g| states.get(g).copied())
+                    .unwrap_or(0b00);
+                let mut changed = false;
+                if oe == 0b10 {
+                    let mask = (1usize << *addr_bits) - 1;
+                    let addr = read_bits_from_gates(states, &p.input_gates[..ab]) as usize & mask;
+                    *last_addr = Some(addr);
+                    let word = memory.get(addr).copied().unwrap_or(0);
+                    for (b, &out_g) in p.output_gates[..db].iter().enumerate() {
+                        let target = if ((word >> b) & 1) != 0 { 0b10 } else { 0b01 };
+                        if out_g < states.len() && states[out_g] != target {
+                            states[out_g] = target;
+                            changed = true;
+                        }
+                    }
+                } else {
+                    for &out_g in &p.output_gates[..db] {
+                        if out_g < states.len() && states[out_g] != 0b00 {
+                            states[out_g] = 0b00;
+                            changed = true;
+                        }
+                    }
+                }
+                changed
+            }
+            PeripheralKind::Ram {
+                addr_bits,
+                data_bits,
+                memory,
+                last_addr,
+            } => {
+                let ab = *addr_bits as usize;
+                let db_raw = *data_bits as usize;
+                let db = db_raw.min(p.output_gates.len()).min(32);
+                let mask = (1usize << *addr_bits) - 1;
+                let addr = read_bits_from_gates(states, &p.input_gates[..ab]) as usize & mask;
+                let we = p
+                    .input_gates
+                    .get(ab + db_raw)
+                    .and_then(|&g| states.get(g).copied())
+                    .unwrap_or(0b00);
+                let oe = p
+                    .input_gates
+                    .get(ab + db_raw + 1)
+                    .and_then(|&g| states.get(g).copied())
+                    .unwrap_or(0b00);
+                let clk = p
+                    .input_gates
+                    .get(ab + db_raw + 2)
+                    .and_then(|&g| states.get(g).copied())
+                    .unwrap_or(0b00);
+
+                let rising_edge = p.prev_clk == 0b01 && clk == 0b10;
+                p.prev_clk = clk;
+
+                if rising_edge && we == 0b10 {
+                    let din = read_bits_from_gates(states, &p.input_gates[ab..ab + db_raw])
+                        & PeripheralConfig::data_mask(*data_bits);
+                    if addr < memory.len() {
+                        std::sync::Arc::make_mut(memory)[addr] = din;
+                    }
+                    *last_addr = Some(addr);
+                }
+
+                let mut changed = false;
+                if oe == 0b10 {
+                    if *last_addr == Some(addr)
+                        && db > 0
+                        && p.output_gates[0] < states.len()
+                        && states[p.output_gates[0]] != 0b00
+                    {
+                        return false;
+                    }
+                    *last_addr = Some(addr);
+                    let word = memory.get(addr).copied().unwrap_or(0);
+                    for (b, &out_g) in p.output_gates[..db].iter().enumerate() {
+                        let target = if ((word >> b) & 1) != 0 { 0b10 } else { 0b01 };
+                        if out_g < states.len() && states[out_g] != target {
+                            states[out_g] = target;
+                            changed = true;
+                        }
+                    }
+                } else {
+                    for &out_g in &p.output_gates[..db] {
+                        if out_g < states.len() && states[out_g] != 0b00 {
+                            states[out_g] = 0b00;
+                            changed = true;
+                        }
+                    }
+                }
+                changed
+            }
+            PeripheralKind::Display {
+                width,
+                height,
+                color_mode,
+                pixels,
+                dirty,
+                generation,
+            } => {
+                let xb = PeripheralConfig::bits_for_dim(*width) as usize;
+                let yb = PeripheralConfig::bits_for_dim(*height) as usize;
+                let cb = color_mode.color_bits() as usize;
+                let clear = p
+                    .input_gates
+                    .get(xb + yb + cb + 2)
+                    .and_then(|&g| states.get(g).copied())
+                    .unwrap_or(0b00);
+                let clk = p
+                    .input_gates
+                    .get(xb + yb + cb + 1)
+                    .and_then(|&g| states.get(g).copied())
+                    .unwrap_or(0b00);
+                let rising_edge = p.prev_clk == 0b01 && clk == 0b10;
+                p.prev_clk = clk;
+
+                if clear == 0b10 {
+                    if pixels.iter().any(|&px| px != RGBA_BLACK) {
+                        std::sync::Arc::make_mut(pixels).fill(RGBA_BLACK);
+                        *dirty = true;
+                        *generation = generation.wrapping_add(1);
+                    }
+                } else if rising_edge {
+                    let we = p
+                        .input_gates
+                        .get(xb + yb + cb)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    if we == 0b10 {
+                        let x = read_bits_from_gates(states, &p.input_gates[..xb]) as usize;
+                        let y = read_bits_from_gates(states, &p.input_gates[xb..xb + yb]) as usize;
+                        if x < *width as usize && y < *height as usize {
+                            let raw_color =
+                                read_bits_from_gates(states, &p.input_gates[xb + yb..xb + yb + cb]);
+                            let rgba = decode_pixel_color(raw_color, *color_mode);
+                            let idx = y * (*width as usize) + x;
+                            if idx < pixels.len() && pixels[idx] != rgba {
+                                std::sync::Arc::make_mut(pixels)[idx] = rgba;
+                                *dirty = true;
+                                *generation = generation.wrapping_add(1);
+                            }
+                        }
+                    }
+                }
+                false
+            }
+            PeripheralKind::Keyboard { key_mask } => {
+                let n = p.output_gates.len().min(16);
+                let mut changed = false;
+                for (b, &out_g) in p.output_gates[..n].iter().enumerate() {
+                    let target = if ((*key_mask >> b) & 1) != 0 {
+                        0b10
+                    } else {
+                        0b01
+                    };
+                    if out_g < states.len() && states[out_g] != target {
+                        states[out_g] = target;
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            PeripheralKind::UartTx { buffer, dirty } => {
+                let clk = p
+                    .input_gates
+                    .get(8)
+                    .and_then(|&g| states.get(g).copied())
+                    .unwrap_or(0b00);
+                let rising_edge = p.prev_clk == 0b01 && clk == 0b10;
+                p.prev_clk = clk;
+                if rising_edge {
+                    let byte = (read_bits_from_gates(states, &p.input_gates[..8]) & 0xFF) as u8;
+                    if buffer.len() >= UART_RING_CAP {
+                        buffer.pop_front();
+                    }
+                    buffer.push_back(byte);
+                    *dirty = true;
+                }
+                false
+            }
+        }
+    }
+
+    fn evaluate_peripheral(&mut self, p_idx: usize) {
+        let mut updates = [(0usize, 0u8); 32];
+        let mut update_count = 0usize;
+
+        {
+            let states = &self.nodes.states;
+            let p = &mut self.peripherals[p_idx];
+            match &mut p.kind {
+                PeripheralKind::Rom {
+                    addr_bits,
+                    data_bits,
+                    memory,
+                    last_addr,
+                } => {
+                    let ab = *addr_bits as usize;
+                    let db = (*data_bits as usize).min(p.output_gates.len()).min(32);
+                    let oe = p
+                        .input_gates
+                        .get(ab)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    if oe == 0b10 {
+                        let mask = (1usize << *addr_bits) - 1;
+                        let addr =
+                            read_bits_from_gates(states, &p.input_gates[..ab]) as usize & mask;
+                        *last_addr = Some(addr);
+                        let word = memory.get(addr).copied().unwrap_or(0);
+                        for (b, &out_g) in p.output_gates[..db].iter().enumerate() {
+                            updates[update_count] =
+                                (out_g, if ((word >> b) & 1) != 0 { 0b10 } else { 0b01 });
+                            update_count += 1;
+                        }
+                    } else {
+                        for &out_g in &p.output_gates[..db] {
+                            updates[update_count] = (out_g, 0b00);
+                            update_count += 1;
+                        }
+                    }
+                }
+                PeripheralKind::Ram {
+                    addr_bits,
+                    data_bits,
+                    memory,
+                    last_addr,
+                } => {
+                    let ab = *addr_bits as usize;
+                    let db_raw = *data_bits as usize;
+                    let db = db_raw.min(p.output_gates.len()).min(32);
+                    let mask = (1usize << *addr_bits) - 1;
+                    let addr = read_bits_from_gates(states, &p.input_gates[..ab]) as usize & mask;
+                    let din = read_bits_from_gates(states, &p.input_gates[ab..ab + db_raw])
+                        & PeripheralConfig::data_mask(*data_bits);
+                    let we = p
+                        .input_gates
+                        .get(ab + db_raw)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    let oe = p
+                        .input_gates
+                        .get(ab + db_raw + 1)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    let clk = p
+                        .input_gates
+                        .get(ab + db_raw + 2)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+
+                    let rising_edge = p.prev_clk == 0b01 && clk == 0b10;
+                    p.prev_clk = clk;
+
+                    if rising_edge && we == 0b10 {
+                        if addr < memory.len() {
+                            std::sync::Arc::make_mut(memory)[addr] = din;
+                        }
+                        *last_addr = Some(addr);
+                    }
+
+                    if oe == 0b10 {
+                        *last_addr = Some(addr);
+                        let word = memory.get(addr).copied().unwrap_or(0);
+                        for (b, &out_g) in p.output_gates[..db].iter().enumerate() {
+                            updates[update_count] =
+                                (out_g, if ((word >> b) & 1) != 0 { 0b10 } else { 0b01 });
+                            update_count += 1;
+                        }
+                    } else {
+                        for &out_g in &p.output_gates[..db] {
+                            updates[update_count] = (out_g, 0b00);
+                            update_count += 1;
+                        }
+                    }
+                }
+                PeripheralKind::Display {
+                    width,
+                    height,
+                    color_mode,
+                    pixels,
+                    dirty,
+                    generation,
+                } => {
+                    let xb = PeripheralConfig::bits_for_dim(*width) as usize;
+                    let yb = PeripheralConfig::bits_for_dim(*height) as usize;
+                    let cb = color_mode.color_bits() as usize;
+                    let x = read_bits_from_gates(states, &p.input_gates[..xb]) as usize;
+                    let y = read_bits_from_gates(states, &p.input_gates[xb..xb + yb]) as usize;
+                    let raw_color =
+                        read_bits_from_gates(states, &p.input_gates[xb + yb..xb + yb + cb]);
+                    let we = p
+                        .input_gates
+                        .get(xb + yb + cb)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    let clk = p
+                        .input_gates
+                        .get(xb + yb + cb + 1)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    let clear = p
+                        .input_gates
+                        .get(xb + yb + cb + 2)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+
+                    let rising_edge = p.prev_clk == 0b01 && clk == 0b10;
+                    p.prev_clk = clk;
+
+                    if clear == 0b10 {
+                        if pixels.iter().any(|&px| px != RGBA_BLACK) {
+                            std::sync::Arc::make_mut(pixels).fill(RGBA_BLACK);
+                            *dirty = true;
+                            *generation = generation.wrapping_add(1);
+                        }
+                    } else if rising_edge
+                        && we == 0b10
+                        && x < *width as usize
+                        && y < *height as usize
+                    {
+                        let rgba = decode_pixel_color(raw_color, *color_mode);
+                        let idx = y * (*width as usize) + x;
+                        if idx < pixels.len() {
+                            std::sync::Arc::make_mut(pixels)[idx] = rgba;
+                            *dirty = true;
+                            *generation = generation.wrapping_add(1);
+                        }
+                    }
+                }
+                PeripheralKind::Keyboard { key_mask } => {
+                    let n = p.output_gates.len().min(16);
+                    for (b, &out_g) in p.output_gates[..n].iter().enumerate() {
+                        updates[update_count] = (
+                            out_g,
+                            if ((*key_mask >> b) & 1) != 0 {
+                                0b10
+                            } else {
+                                0b01
+                            },
+                        );
+                        update_count += 1;
+                    }
+                }
+                PeripheralKind::UartTx { buffer, dirty } => {
+                    let clk = p
+                        .input_gates
+                        .get(8)
+                        .and_then(|&g| states.get(g).copied())
+                        .unwrap_or(0b00);
+                    let rising_edge = p.prev_clk == 0b01 && clk == 0b10;
+                    p.prev_clk = clk;
+                    if rising_edge {
+                        let byte = (read_bits_from_gates(states, &p.input_gates[..8]) & 0xFF) as u8;
+                        if buffer.len() >= UART_RING_CAP {
+                            buffer.pop_front();
+                        }
+                        buffer.push_back(byte);
+                        *dirty = true;
+                    }
+                }
+            }
+        }
+
+        for &(g, st) in &updates[..update_count] {
+            if self.nodes.contains(g) {
+                self.set_input_raw(g, st);
+            }
         }
     }
 
@@ -552,7 +1195,16 @@ impl Simulator {
                 self.enqueue(idx);
             }
         }
-        self.propagate_events(200)
+        let mut steps = self.propagate_events(200)?;
+        if !self.peripherals.is_empty() {
+            for p_idx in 0..self.peripherals.len() {
+                self.evaluate_peripheral_combinational(p_idx);
+            }
+            if self.has_pending_events() {
+                steps += self.propagate_events(200)?;
+            }
+        }
+        Ok(steps)
     }
 
     pub fn defragment_and_sort_by_depth(&mut self) -> Vec<usize> {
@@ -690,7 +1342,21 @@ impl Simulator {
             }
         }
 
+        for p in &mut self.peripherals {
+            for g in &mut p.input_gates {
+                if *g < old_to_new.len() && old_to_new[*g] != usize::MAX {
+                    *g = old_to_new[*g];
+                }
+            }
+            for g in &mut p.output_gates {
+                if *g < old_to_new.len() && old_to_new[*g] != usize::MAX {
+                    *g = old_to_new[*g];
+                }
+            }
+        }
+
         self.nodes = new_storage;
+        self.rebuild_peripheral_trigger_gates();
         old_to_new
     }
 
@@ -869,6 +1535,8 @@ impl Simulator {
             }
 
             self.scratch_next_enqueues.clear();
+            self.scratch_dirty_peripherals.clear();
+            self.scratch_dirty_peripheral_set.clear();
             for i in 0..self.scratch_updates.len() {
                 let (idx, new_state) = self.scratch_updates[i];
                 self.nodes.states[idx] = new_state;
@@ -876,6 +1544,20 @@ impl Simulator {
 
                 // O(1)-filtered sleep domain check
                 self.sync_sleep_domains_for_control_gate(idx, new_state);
+
+                // O(1)-filtered peripheral boundary trigger check
+                if idx < self.peripheral_trigger_gates.len()
+                    && self.peripheral_trigger_gates.contains(idx)
+                    && let Some(&p_idx) = self.gate_to_peripheral.get(&idx)
+                {
+                    if p_idx >= self.scratch_dirty_peripheral_set.len() {
+                        self.scratch_dirty_peripheral_set.grow(p_idx + 16);
+                    }
+                    if !self.scratch_dirty_peripheral_set.contains(p_idx) {
+                        self.scratch_dirty_peripheral_set.insert(p_idx);
+                        self.scratch_dirty_peripherals.push(p_idx);
+                    }
+                }
             }
 
             total_steps += batch_len;
@@ -895,6 +1577,15 @@ impl Simulator {
             for i in 0..self.scratch_next_enqueues.len() {
                 let idx = self.scratch_next_enqueues[i];
                 self.enqueue_dependents(idx);
+            }
+
+            // Evaluate any peripherals whose boundary input gates changed during this depth pass
+            if !self.scratch_dirty_peripherals.is_empty() {
+                let dirty_len = self.scratch_dirty_peripherals.len();
+                for i in 0..dirty_len {
+                    let p_idx = self.scratch_dirty_peripherals[i];
+                    self.evaluate_peripheral(p_idx);
+                }
             }
 
             if self.event_queue[depth].is_empty() {

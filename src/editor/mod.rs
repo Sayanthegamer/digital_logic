@@ -30,7 +30,9 @@ mod stress_test;
 pub mod svg_exporter;
 pub mod theme;
 pub mod types;
+mod ui_assembler;
 mod ui_catalog;
+mod ui_debugger;
 mod ui_global_library;
 mod ui_main_menu;
 mod ui_properties;
@@ -158,17 +160,8 @@ impl Editor {
         let settings = state::load_app_settings();
         editor.apply_loaded_settings(&settings);
 
-        // If global library has chips, use them; otherwise set up defaults and save
-        if editor.global_library.to_flat_list().is_empty() {
-            editor.setup_default_library();
-            // Save default chips to global library
-            editor
-                .global_library
-                .import_from_project(&editor.engine.library);
-            global_library::save_global_library(&editor.global_library);
-        } else {
-            editor.engine.library = editor.global_library.to_flat_list();
-        }
+        // Default first-launch library starts empty (Pure-NAND mode); load user's saved global library if present.
+        editor.engine.library = editor.global_library.to_flat_list();
         editor.rebuild_comp_map();
         editor.compile();
         editor.mark_workspace_saved();
@@ -192,7 +185,12 @@ impl Editor {
         self.ui.show_left_rail = settings.show_left_rail;
         self.ui.show_right_rail = settings.show_right_rail;
         self.ui.debug_single_thread = settings.single_threaded_sim;
-        self.engine.ticks_per_frame = settings.default_ticks_per_frame.clamp(1, 500);
+        self.engine.ticks_per_frame = settings.default_ticks_per_frame.clamp(1, 50_000);
+        self.engine.sim_speed_tps = if self.engine.ticks_per_frame <= 1 {
+            60.0
+        } else {
+            ((self.engine.ticks_per_frame as f32) * 60.0).clamp(60.0, 600_000.0)
+        };
         self.engine
             .simulator
             .set_single_threaded(settings.single_threaded_sim);
@@ -210,7 +208,7 @@ impl Editor {
             smooth_camera: self.ui.smooth_camera,
             show_left_rail: self.ui.show_left_rail,
             show_right_rail: self.ui.show_right_rail,
-            default_ticks_per_frame: self.engine.ticks_per_frame.clamp(1, 500),
+            default_ticks_per_frame: self.engine.ticks_per_frame.clamp(1, 50_000),
             single_threaded_sim: self.ui.debug_single_thread,
         }
     }
@@ -247,7 +245,10 @@ impl Editor {
         components.len().hash(&mut hasher);
         for c in components {
             c.id.hash(&mut hasher);
-            format!("{:?}", c.comp_type).hash(&mut hasher);
+            std::mem::discriminant(&c.comp_type).hash(&mut hasher);
+            if let ComponentType::SubChip(sub_idx) = c.comp_type {
+                sub_idx.hash(&mut hasher);
+            }
             c.pos.x.to_bits().hash(&mut hasher);
             c.pos.y.to_bits().hash(&mut hasher);
             c.width.to_bits().hash(&mut hasher);
@@ -255,6 +256,7 @@ impl Editor {
             c.label.hash(&mut hasher);
             c.clock_period.hash(&mut hasher);
             c.bus_width.hash(&mut hasher);
+            c.peripheral_cfg.hash(&mut hasher);
             if let Some(col) = c.color {
                 for ch in col {
                     ch.to_bits().hash(&mut hasher);
@@ -338,22 +340,67 @@ impl Editor {
         )
     }
 
+    pub fn current_shape_counts(&self) -> state::CircuitShapeCounts {
+        state::CircuitShapeCounts {
+            components: self.circuit.components.len(),
+            connections: self.circuit.connections.len(),
+            annotations: self.circuit.annotations.len(),
+            wire_nudges: self.circuit.wire_nudges.len(),
+            comp_colors: self.circuit.color_overrides.component_colors.len(),
+            wire_colors: self.circuit.color_overrides.connection_colors.len(),
+        }
+    }
+
     pub fn mark_workspace_saved(&mut self) {
         self.ui.saved_workspace_hash = self.compute_main_workspace_hash();
+        if matches!(
+            self.canvas.editing_target,
+            state::EditingTarget::LibraryChip(_)
+        ) && let Some(stashed_rev) = self.ui.stashed_main_revision
+        {
+            self.ui.saved_revision = stashed_rev.0;
+            self.ui.saved_shape_counts = stashed_rev.1;
+        } else {
+            self.ui.saved_revision = self.ui.circuit_revision;
+            self.ui.saved_shape_counts = self.current_shape_counts();
+        }
     }
 
     pub fn has_unsaved_main_workspace_changes(&self) -> bool {
-        self.compute_main_workspace_hash() != self.ui.saved_workspace_hash
+        if matches!(
+            self.canvas.editing_target,
+            state::EditingTarget::LibraryChip(_)
+        ) && let Some((rev, counts)) = self.ui.stashed_main_revision
+        {
+            return rev != self.ui.saved_revision
+                || counts.components != self.ui.saved_shape_counts.components
+                || counts.connections != self.ui.saved_shape_counts.connections
+                || counts.annotations != self.ui.saved_shape_counts.annotations
+                || counts.wire_nudges != self.ui.saved_shape_counts.wire_nudges
+                || self.circuit.color_overrides.component_colors.len()
+                    != self.ui.saved_shape_counts.comp_colors
+                || self.circuit.color_overrides.connection_colors.len()
+                    != self.ui.saved_shape_counts.wire_colors;
+        }
+        self.ui.circuit_revision != self.ui.saved_revision
+            || self.current_shape_counts() != self.ui.saved_shape_counts
     }
 
     pub fn has_unsaved_blueprint_changes(&self) -> bool {
         matches!(
             self.canvas.editing_target,
             state::EditingTarget::LibraryChip(_)
-        ) && self
+        ) && (self
             .ui
-            .opened_blueprint_hash
-            .is_some_and(|h| h != self.compute_active_blueprint_hash())
+            .opened_blueprint_revision
+            .is_some_and(|(rev, counts)| {
+                rev != self.ui.circuit_revision || counts != self.current_shape_counts()
+            })
+            || self
+                .ui
+                .opened_blueprint_name
+                .as_deref()
+                .is_some_and(|n| n != self.ui.chip_name_input))
     }
 
     pub fn has_unsaved_changes(&self) -> bool {
@@ -383,24 +430,100 @@ impl Editor {
         let worker = self.engine.worker.take();
         let is_playing = self.engine.is_playing;
         let ticks_per_frame = self.engine.ticks_per_frame;
+        let sim_speed_tps = self.engine.sim_speed_tps;
         self.engine = EngineState::default();
         self.engine.worker = worker;
         self.engine.is_playing = is_playing;
         self.engine.ticks_per_frame = ticks_per_frame;
+        self.engine.sim_speed_tps = sim_speed_tps;
+        self.engine.peripheral_reset_pending = true;
         self.engine.library = self.global_library.to_flat_list();
 
         self.ui.chip_name_input = "MY_CHIP".to_string();
         self.ui.show_context_menu = None;
         self.ui.show_command_palette = false;
         self.ui.opened_blueprint_hash = None;
+        self.ui.opened_blueprint_revision = None;
+        self.ui.opened_blueprint_name = None;
+        self.ui.stashed_main_revision = None;
         self.ui.pending_unsaved_action = None;
         self.ui.android_pending_after_save = None;
         self.ui.allow_close_now = false;
 
         self.rebuild_comp_map();
+        self.ui.suppress_compile_revision_bump = true;
         self.compile();
+        self.ui.suppress_compile_revision_bump = false;
+        self.ui.circuit_revision = 0;
         self.rebuild_spatial_grid();
         self.mark_workspace_saved();
+    }
+
+    /// Power-cycles simulation runtime (latches, counters, clocks, displays, UART, volatile RAM)
+    /// back to tick 0 while keeping circuit wiring, loaded ROM images, and Switch Input states.
+    pub fn reset_simulation(&mut self) {
+        let prev_inputs: Vec<(usize, bool)> = self
+            .circuit
+            .components
+            .iter()
+            .filter(|c| c.comp_type == ComponentType::Input)
+            .filter_map(|c| {
+                self.engine
+                    .visual_to_sim_map
+                    .get(&c.id)
+                    .map(|&g| (c.id, self.engine.simulator.get_state(g)))
+            })
+            .collect();
+
+        self.engine.simulator = crate::engine::Simulator::new();
+        self.engine.visual_to_sim_map.clear();
+        self.engine.port_to_sim_gate_map.clear();
+        self.engine.component_ports.clear();
+        self.engine.compiled_components.clear();
+        self.engine.compiled_peripheral_cfgs.clear();
+        self.engine.active_clocks.clear();
+        self.engine.instance_tree = Default::default();
+        self.engine.propagation_error = None;
+        self.engine.sim_tick_counter = 0;
+        self.engine.last_sent_playing = None;
+        self.engine.peripheral_reset_pending = true;
+        self.engine.latest_snapshot = None;
+        self.engine.local_probe_history.clear();
+        self.ui.display_textures.borrow_mut().clear();
+
+        let prev_suppress = self.ui.suppress_compile_revision_bump;
+        self.ui.suppress_compile_revision_bump = true;
+        self.compile();
+        self.ui.suppress_compile_revision_bump = prev_suppress;
+
+        // Restore active Switch Inputs after power-on settle so circuits whose reset logic
+        // depends on EN/RUN=0 at t=0 settle cleanly before re-enabling switches. If settle()
+        // failed under all-low inputs (e.g. active-low RST_N), settle with restored inputs.
+        let settle_failed_low = self.engine.propagation_error.is_some();
+        let mut restored_any = false;
+        for (comp_id, was_high) in prev_inputs {
+            if was_high && let Some(&gate_idx) = self.engine.visual_to_sim_map.get(&comp_id) {
+                self.engine.simulator.set_input(gate_idx, true);
+                if let Some(ref worker) = self.engine.worker {
+                    worker.send(crate::engine::worker::SimCommand::SetInput {
+                        gate_idx,
+                        value: true,
+                    });
+                }
+                restored_any = true;
+            }
+        }
+        if restored_any {
+            let res = if settle_failed_low {
+                self.engine.simulator.settle()
+            } else {
+                self.engine.simulator.propagate_events(100)
+            };
+            match res {
+                Ok(_) => self.engine.propagation_error = None,
+                Err(e) => self.engine.propagation_error = Some(e),
+            }
+        }
     }
 
     fn execute_workspace_action(&mut self, action: state::PendingUnsavedAction) {
@@ -573,13 +696,8 @@ impl Editor {
                 clocks: self.engine.active_clocks.clone(),
                 probes: self.engine.pinned_probe_gates(),
             });
-            worker.send(crate::engine::worker::SimCommand::SetPlaying(
-                self.engine.is_playing,
-            ));
-            worker.send(crate::engine::worker::SimCommand::SetTicksPerFrame(
-                self.engine.ticks_per_frame,
-            ));
             self.engine.worker = Some(worker);
+            self.sync_worker_controls();
         }
     }
 
@@ -1016,10 +1134,8 @@ impl Editor {
         else {
             return 0;
         };
-        let (_, out_total) = self
-            .get_component_ports_count_with_width(out_comp.comp_type, Some(out_comp.bus_width()));
-        let (in_total, _) =
-            self.get_component_ports_count_with_width(in_comp.comp_type, Some(in_comp.bus_width()));
+        let (_, out_total) = self.get_component_ports_count_for(out_comp);
+        let (in_total, _) = self.get_component_ports_count_for(in_comp);
         let count = out_total
             .saturating_sub(out_start)
             .min(in_total.saturating_sub(in_start));
@@ -1120,7 +1236,7 @@ impl Editor {
     /// (e.g., active simulation playback, continuous timers, or active canvas animations/drags).
     pub fn should_request_repaint(&self) -> bool {
         let is_editor = self.ui.mode == state::AppMode::Editor;
-        let sim_active = is_editor && self.engine.is_playing;
+        let sim_active = is_editor && self.engine.is_playing && self.engine.worker.is_none();
         let animating_canvas = is_editor
             && (self.canvas.hovered_port.is_some()
                 || self.canvas.active_wire_drag.is_some()
@@ -1220,9 +1336,7 @@ impl Editor {
         }
         self.push_history_snapshot();
         for i in 0..self.circuit.components.len() {
-            let comp_type = self.circuit.components[i].comp_type;
-            let bus_w = self.circuit.components[i].bus_width;
-            let (w, h) = self.get_component_dimensions_with_width(comp_type, bus_w);
+            let (w, h) = self.get_component_dimensions_for(&self.circuit.components[i]);
             self.circuit.components[i].width = self.circuit.components[i].width.max(w);
             self.circuit.components[i].height = self.circuit.components[i].height.max(h);
         }
@@ -1233,13 +1347,72 @@ impl Editor {
         self.rebuild_spatial_grid();
     }
 
-    fn setup_default_library(&mut self) {
-        self.engine.library.push(Self::create_and_blueprint());
-        self.engine.library.push(Self::create_or_blueprint());
-        self.engine.library.push(Self::create_xor_blueprint());
-        self.engine.library.push(Self::create_not_blueprint());
-        self.engine.library.push(Self::create_nor_blueprint());
-        self.engine.library.push(Self::create_xnor_blueprint());
+    /// Imports pure-NAND starter logic gates (AND, OR, XOR, NOT, NOR, XNOR) into the global library.
+    /// Returns the number of newly added starter blueprints.
+    pub fn import_starter_gates(&mut self) -> usize {
+        let starters = vec![
+            Self::create_and_blueprint(),
+            Self::create_or_blueprint(),
+            Self::create_xor_blueprint(),
+            Self::create_not_blueprint(),
+            Self::create_nor_blueprint(),
+            Self::create_xnor_blueprint(),
+        ];
+        let old_ungrouped_len = self.global_library.ungrouped.len();
+        let old_flat_len = self.engine.library.len();
+        let _ = self.global_library.import_from_project(&starters);
+        if self.ui.persist_global_library {
+            global_library::save_global_library(&self.global_library);
+        }
+        self.engine.library = self.global_library.to_flat_list();
+        let new_flat_len = self.engine.library.len();
+        let added = new_flat_len.saturating_sub(old_flat_len);
+
+        if added > 0 && old_flat_len > old_ungrouped_len {
+            let remap_sub = |idx: &mut usize| {
+                if *idx >= old_ungrouped_len {
+                    *idx += added;
+                }
+            };
+            for comp in &mut self.circuit.components {
+                if let ComponentType::SubChip(ref mut idx) = comp.comp_type {
+                    remap_sub(idx);
+                }
+            }
+            if let Some(ref mut stashed) = self.canvas.stashed_main_canvas {
+                for comp in &mut stashed.components {
+                    if let ComponentType::SubChip(ref mut idx) = comp.comp_type {
+                        remap_sub(idx);
+                    }
+                }
+            }
+            for tab in &mut self.canvas.open_tabs {
+                if let state::EditingTarget::LibraryChip(idx) = tab {
+                    remap_sub(idx);
+                }
+            }
+            if let state::EditingTarget::LibraryChip(ref mut idx) = self.canvas.editing_target {
+                remap_sub(idx);
+            }
+            if let Some(types::ActiveTool::PlaceComponent(ComponentType::SubChip(ref mut idx))) =
+                self.canvas.selected_tool
+            {
+                remap_sub(idx);
+            }
+            self.bump_circuit_revision();
+            self.compile();
+        }
+        self.ui.global_lib_status = if added > 0 {
+            format!("Imported {added} NAND-built starter gates.")
+        } else {
+            "Starter gates are already in your library.".to_string()
+        };
+        added
+    }
+
+    pub fn bump_circuit_revision(&mut self) {
+        self.ui.next_revision_id = self.ui.next_revision_id.saturating_add(1);
+        self.ui.circuit_revision = self.ui.next_revision_id;
     }
 
     fn create_and_blueprint() -> ChipBlueprint {
@@ -1255,12 +1428,14 @@ impl Editor {
                     pos: (200.0, 150.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 0
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (400.0, 150.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // Comp 1
             ],
             connections: vec![
@@ -1322,18 +1497,21 @@ impl Editor {
                     pos: (200.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // A inverter
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (200.0, 250.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // B inverter
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (400.0, 175.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // final NAND
             ],
             connections: vec![
@@ -1409,24 +1587,28 @@ impl Editor {
                     pos: (200.0, 175.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 0: Shared inputs
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (350.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 1: Top branch
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (350.0, 250.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 2: Bottom branch
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (500.0, 175.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 3: Combiner
             ],
             connections: vec![
@@ -1528,6 +1710,7 @@ impl Editor {
                     pos: (200.0, 150.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 0
             ],
             connections: vec![
@@ -1569,24 +1752,28 @@ impl Editor {
                     pos: (200.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 0 (NOT A)
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (200.0, 250.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 1 (NOT B)
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (400.0, 175.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 2 (OR)
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (550.0, 175.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 3 (NOT)
             ],
             connections: vec![
@@ -1682,30 +1869,35 @@ impl Editor {
                     pos: (200.0, 175.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 0
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (350.0, 100.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 1
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (350.0, 250.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 2
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (500.0, 175.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 3 (XOR)
                 Component {
                     component_type: ComponentType::Nand,
                     pos: (650.0, 175.0),
                     clock_period: None,
                     bus_width: None,
+                    peripheral_cfg: None,
                 }, // NAND 4 (NOT)
             ],
             connections: vec![
@@ -1960,10 +2152,8 @@ impl Editor {
         src: &types::VisualComponent,
         tgt: &types::VisualComponent,
     ) -> (Vec2, Vec2) {
-        let (_, src_outputs) =
-            self.get_component_ports_count_with_width(src.comp_type, Some(src.bus_width()));
-        let (tgt_inputs, _) =
-            self.get_component_ports_count_with_width(tgt.comp_type, Some(tgt.bus_width()));
+        let (_, src_outputs) = self.get_component_ports_count_for(src);
+        let (tgt_inputs, _) = self.get_component_ports_count_for(tgt);
 
         let src_is_junc = src.comp_type == ComponentType::Junction;
         let tgt_is_junc = tgt.comp_type == ComponentType::Junction;
@@ -1996,5 +2186,219 @@ impl Editor {
             let y = other_pos.y.clamp(junc.pos.y, junc.pos.y + junc.height);
             Vec2::new(junc.pos.x + junc.width / 2.0, y)
         }
+    }
+
+    pub fn write_peripheral_memory(&mut self, comp_id: usize, offset: usize, words: Vec<u32>) {
+        self.engine
+            .simulator
+            .write_peripheral_memory(comp_id, offset, &words);
+        if self.engine.simulator.has_pending_events() {
+            let _ = self.engine.simulator.propagate_events(100);
+        }
+        if let Some(comp) = self.get_component_mut(comp_id) {
+            match &mut comp.peripheral_cfg {
+                Some(crate::engine::PeripheralConfig::Rom {
+                    data_bits, data, ..
+                }) => {
+                    let mask = crate::engine::PeripheralConfig::data_mask(*data_bits);
+                    let needed = offset + words.len();
+                    if data.len() < needed {
+                        data.resize(needed, 0);
+                    }
+                    for (i, &w) in words.iter().enumerate() {
+                        data[offset + i] = w & mask;
+                    }
+                }
+                Some(crate::engine::PeripheralConfig::Ram {
+                    data_bits,
+                    initial_data,
+                    ..
+                }) => {
+                    let mask = crate::engine::PeripheralConfig::data_mask(*data_bits);
+                    let needed = offset + words.len();
+                    if initial_data.len() < needed {
+                        initial_data.resize(needed, 0);
+                    }
+                    for (i, &w) in words.iter().enumerate() {
+                        initial_data[offset + i] = w & mask;
+                    }
+                }
+                _ => {}
+            }
+            let updated_cfg = comp.peripheral_cfg.clone();
+            self.engine
+                .compiled_peripheral_cfgs
+                .insert(comp_id, updated_cfg);
+            self.bump_circuit_revision();
+        }
+        if let Some(ref worker) = self.engine.worker {
+            worker.send(crate::engine::worker::SimCommand::WriteMemory {
+                comp_id,
+                offset,
+                words,
+            });
+        }
+    }
+
+    pub fn clear_peripheral_memory(&mut self, comp_id: usize) {
+        if let Some(p) = self.engine.simulator.find_peripheral_mut(comp_id) {
+            p.clear_memory();
+        }
+        if let Some(comp) = self.get_component_mut(comp_id) {
+            match &mut comp.peripheral_cfg {
+                Some(crate::engine::PeripheralConfig::Rom { data, .. }) => data.clear(),
+                Some(crate::engine::PeripheralConfig::Ram { initial_data, .. }) => {
+                    initial_data.clear()
+                }
+                _ => {}
+            }
+            let updated_cfg = comp.peripheral_cfg.clone();
+            self.engine
+                .compiled_peripheral_cfgs
+                .insert(comp_id, updated_cfg);
+            self.bump_circuit_revision();
+        }
+        if let Some(ref worker) = self.engine.worker
+            && let Some(comp) = self.get_component(comp_id)
+        {
+            match comp.comp_type {
+                ComponentType::Display => {
+                    worker.send(crate::engine::worker::SimCommand::ClearDisplay { comp_id });
+                }
+                ComponentType::Uart => {
+                    worker.send(crate::engine::worker::SimCommand::ClearUart { comp_id });
+                }
+                ComponentType::Rom | ComponentType::Ram => {
+                    let total_words = match comp.peripheral_cfg {
+                        Some(crate::engine::PeripheralConfig::Rom { addr_bits, .. })
+                        | Some(crate::engine::PeripheralConfig::Ram { addr_bits, .. }) => {
+                            1usize << addr_bits.clamp(4, 20)
+                        }
+                        _ => 256,
+                    };
+                    worker.send(crate::engine::worker::SimCommand::WriteMemory {
+                        comp_id,
+                        offset: 0,
+                        words: vec![0u32; total_words],
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn set_keyboard_mask(&mut self, comp_id: usize, mask: u16) {
+        self.engine.simulator.set_keyboard_mask(comp_id, mask);
+        if self.engine.simulator.has_pending_events() {
+            let _ = self.engine.simulator.propagate_events(100);
+        }
+        if let Some(ref worker) = self.engine.worker {
+            worker.send(crate::engine::worker::SimCommand::SetKeyboardMask { comp_id, mask });
+        }
+    }
+
+    pub fn clear_display(&mut self, comp_id: usize) {
+        self.engine.simulator.clear_display(comp_id);
+        if let Some(ref worker) = self.engine.worker {
+            worker.send(crate::engine::worker::SimCommand::ClearDisplay { comp_id });
+        }
+    }
+
+    pub fn clear_uart(&mut self, comp_id: usize) {
+        self.engine.simulator.clear_uart(comp_id);
+        if let Some(ref worker) = self.engine.worker {
+            worker.send(crate::engine::worker::SimCommand::ClearUart { comp_id });
+        }
+    }
+
+    pub fn read_display_frame(&self, comp_id: usize) -> Option<crate::engine::DisplayFrame> {
+        if let Some(ref snap) = self.engine.latest_snapshot
+            && let Some(frame) = snap.display_frames.get(&comp_id)
+        {
+            return Some((**frame).clone());
+        }
+        if let Some(p) = self.engine.simulator.find_peripheral(comp_id)
+            && let crate::engine::PeripheralKind::Display {
+                width,
+                height,
+                ref pixels,
+                generation,
+                ..
+            } = p.kind
+        {
+            return Some(crate::engine::DisplayFrame {
+                width,
+                height,
+                pixels: (**pixels).clone(),
+                generation,
+            });
+        }
+        None
+    }
+
+    pub fn read_uart_log(&self, comp_id: usize) -> String {
+        if let Some(ref snap) = self.engine.latest_snapshot
+            && let Some(log) = snap.uart_logs.get(&comp_id)
+        {
+            return log.clone();
+        }
+        self.engine
+            .simulator
+            .find_peripheral(comp_id)
+            .and_then(|p| p.uart_string())
+            .unwrap_or_default()
+    }
+
+    pub fn read_peripheral_last_addr(&self, comp_id: usize) -> Option<usize> {
+        if let Some(ref snap) = self.engine.latest_snapshot
+            && let Some(addr_opt) = snap.peripheral_last_addrs.get(&comp_id)
+        {
+            return *addr_opt;
+        }
+        self.engine
+            .simulator
+            .find_peripheral(comp_id)
+            .and_then(|p| p.last_addr())
+    }
+
+    pub fn read_keyboard_mask(&self, comp_id: usize) -> u16 {
+        if let Some(ref snap) = self.engine.latest_snapshot
+            && let Some(&mask) = snap.keyboard_masks.get(&comp_id)
+        {
+            return mask;
+        }
+        self.engine
+            .simulator
+            .find_peripheral(comp_id)
+            .and_then(|p| p.keyboard_mask())
+            .unwrap_or(0)
+    }
+
+    pub fn request_memory_window(&self, comp_id: usize, start: usize, len: usize) {
+        if let Some(ref worker) = self.engine.worker {
+            worker.send(crate::engine::worker::SimCommand::ReadMemoryWindow {
+                comp_id,
+                start,
+                len,
+            });
+        }
+    }
+
+    pub fn read_memory_window(
+        &self,
+        comp_id: usize,
+        start: usize,
+        len: usize,
+    ) -> Option<crate::engine::MemoryWindow> {
+        if let Some(ref snap) = self.engine.latest_snapshot
+            && let Some(ref win) = snap.memory_window
+            && win.comp_id == comp_id
+            && win.start == start
+        {
+            return Some((**win).clone());
+        }
+        self.engine
+            .simulator
+            .read_memory_window(comp_id, start, len)
     }
 }

@@ -111,6 +111,16 @@ pub struct CanvasSnapshot {
     pub wire_offsets: HashMap<VisualConnection, f32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct CircuitShapeCounts {
+    pub components: usize,
+    pub connections: usize,
+    pub annotations: usize,
+    pub wire_nudges: usize,
+    pub comp_colors: usize,
+    pub wire_colors: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum UndoCommand {
     MoveComponents(Vec<(usize, Vec2, Vec2)>),
@@ -171,6 +181,9 @@ impl UndoCommand {
 pub struct HistoryManager {
     pub undo_stack: VecDeque<UndoCommand>,
     pub redo_stack: VecDeque<UndoCommand>,
+    pub undo_revisions: VecDeque<(u64, u64)>,
+    pub redo_revisions: VecDeque<(u64, u64)>,
+    pub stashed_main_revisions: Option<(VecDeque<(u64, u64)>, VecDeque<(u64, u64)>)>,
     pub max_steps: usize,
 }
 
@@ -179,6 +192,9 @@ impl Default for HistoryManager {
         Self {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            undo_revisions: VecDeque::new(),
+            redo_revisions: VecDeque::new(),
+            stashed_main_revisions: None,
             max_steps: 100,
         }
     }
@@ -234,6 +250,8 @@ pub struct EngineState {
     pub component_ports: HashMap<usize, (Vec<Vec<(usize, u8)>>, Vec<crate::engine::OutputSource>)>,
     pub compiled_components:
         HashMap<usize, (crate::engine::ComponentType, Option<usize>, Option<usize>)>,
+    pub compiled_peripheral_cfgs: HashMap<usize, Option<crate::engine::PeripheralConfig>>,
+    pub peripheral_reset_pending: bool,
     pub subchip_owned_gates: HashMap<usize, OwnedGateSpan>,
     pub top_level_sleep_info: Vec<(usize, usize, bool, Vec<usize>, Vec<usize>)>,
     pub base_sleep_domains_count: usize,
@@ -247,6 +265,10 @@ pub struct EngineState {
     pub active_clocks: Vec<CompiledClock>,
     pub is_playing: bool,
     pub ticks_per_frame: usize,
+    pub sim_speed_tps: f32,
+    pub last_sent_playing: Option<bool>,
+    pub last_sent_ticks_per_frame: Option<usize>,
+    pub last_sent_speed_limit_hz: Option<Option<u32>>,
     pub sim_tick_counter: usize,
     pub time_accumulator: f64,
     pub propagation_error: Option<String>,
@@ -254,6 +276,11 @@ pub struct EngineState {
     pub latest_snapshot: Option<Arc<SimSnapshot>>,
     pub pinned_probes: Vec<PinnedProbe>,
     pub local_probe_history: VecDeque<(u64, Vec<u8>)>,
+    pub execution_mode: crate::engine::ExecutionMode,
+    pub last_sent_execution_mode: Option<crate::engine::ExecutionMode>,
+    pub debugger: crate::engine::DebuggerState,
+    pub active_isa: crate::engine::IsaDefinition,
+    pub last_assembled_program: Option<crate::engine::AssembledProgram>,
 }
 
 impl EngineState {
@@ -271,6 +298,8 @@ impl Default for EngineState {
             port_to_sim_gate_map: HashMap::new(),
             component_ports: HashMap::new(),
             compiled_components: HashMap::new(),
+            compiled_peripheral_cfgs: HashMap::new(),
+            peripheral_reset_pending: false,
             subchip_owned_gates: HashMap::new(),
             top_level_sleep_info: Vec::new(),
             base_sleep_domains_count: 0,
@@ -284,6 +313,10 @@ impl Default for EngineState {
             active_clocks: Vec::new(),
             is_playing: true,
             ticks_per_frame: 1,
+            sim_speed_tps: 60.0,
+            last_sent_playing: None,
+            last_sent_ticks_per_frame: None,
+            last_sent_speed_limit_hz: None,
             sim_tick_counter: 0,
             time_accumulator: 0.0,
             propagation_error: None,
@@ -291,6 +324,11 @@ impl Default for EngineState {
             latest_snapshot: None,
             pinned_probes: Vec::new(),
             local_probe_history: VecDeque::new(),
+            execution_mode: crate::engine::ExecutionMode::Standard,
+            last_sent_execution_mode: None,
+            debugger: crate::engine::DebuggerState::new(),
+            active_isa: crate::engine::IsaDefinition::mini_risc16(),
+            last_assembled_program: None,
         }
     }
 }
@@ -308,6 +346,13 @@ pub enum AppMode {
 pub enum AndroidFileDialogMode {
     Save,
     Load,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BottomDrawerTab {
+    Waves,
+    Console,
+    Debugger,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -342,6 +387,7 @@ pub struct UiState {
     pub egui_wants_pointer: bool,
     pub egui_wants_keyboard: bool,
     pub style_initialized: bool,
+    pub semibold_heading_bound: bool,
 
     // Frame timing and viewport metrics (populated by eframe)
     pub screen_size: (f32, f32),
@@ -379,6 +425,15 @@ pub struct UiState {
     // Unsaved-changes guard & workspace dirty tracking
     pub saved_workspace_hash: u64,
     pub opened_blueprint_hash: Option<u64>,
+    pub circuit_revision: u64,
+    pub next_revision_id: u64,
+    pub saved_revision: u64,
+    pub saved_shape_counts: CircuitShapeCounts,
+    pub stashed_main_revision: Option<(u64, CircuitShapeCounts)>,
+    pub opened_blueprint_revision: Option<(u64, CircuitShapeCounts)>,
+    pub opened_blueprint_name: Option<String>,
+    pub suppress_compile_revision_bump: bool,
+    pub persist_global_library: bool,
     pub pending_unsaved_action: Option<PendingUnsavedAction>,
     pub android_pending_after_save: Option<PendingUnsavedAction>,
     pub allow_close_now: bool,
@@ -394,6 +449,28 @@ pub struct UiState {
     pub show_command_palette: bool,
     pub command_palette_query: String,
     pub show_logic_analyzer: bool,
+    pub bottom_drawer_tab: BottomDrawerTab,
+    pub show_hardware_monitor: bool,
+    pub show_assembler_studio: bool,
+    pub assembler_source: String,
+    pub assembler_target_comp_id: Option<usize>,
+    pub assembler_isa_idx: usize,
+    pub assembler_custom_isa_json: String,
+    pub assembler_show_isa_editor: bool,
+    pub assembler_status: String,
+    pub assembler_errors: Vec<String>,
+    pub debugger_bp_addr_input: String,
+    pub debugger_bp_tick_input: String,
+    pub debugger_step_n_input: usize,
+    pub active_monitor_display_id: Option<usize>,
+    pub monitor_zoom: u8,
+    pub monitor_capture_keys: bool,
+    pub last_keyboard_mask: u16,
+    pub active_uart_comp_id: Option<usize>,
+    pub hex_inspector_page: usize,
+    pub hex_inspector_comp_id: Option<usize>,
+    pub peripheral_status_msg: String,
+    pub display_textures: std::cell::RefCell<HashMap<usize, (u64, egui::TextureHandle)>>,
     pub show_minimap: bool,
     pub show_grid: bool,
     pub snap_to_grid: bool,
@@ -449,7 +526,7 @@ pub fn load_app_settings() -> AppSettings {
         {
             parsed.resolution_idx = parsed.resolution_idx.min(4);
             parsed.ui_scale = parsed.ui_scale.clamp(0.6, 2.5);
-            parsed.default_ticks_per_frame = parsed.default_ticks_per_frame.clamp(1, 500);
+            parsed.default_ticks_per_frame = parsed.default_ticks_per_frame.clamp(1, 50_000);
             return parsed;
         }
     }
@@ -495,6 +572,7 @@ impl Default for UiState {
             egui_wants_pointer: false,
             egui_wants_keyboard: false,
             style_initialized: false,
+            semibold_heading_bound: false,
 
             screen_size: (1280.0, 720.0),
             elapsed_time: 0.0,
@@ -522,6 +600,15 @@ impl Default for UiState {
             global_lib_status: String::new(),
             saved_workspace_hash: 0,
             opened_blueprint_hash: None,
+            circuit_revision: 0,
+            next_revision_id: 0,
+            saved_revision: 0,
+            saved_shape_counts: CircuitShapeCounts::default(),
+            stashed_main_revision: None,
+            opened_blueprint_revision: None,
+            opened_blueprint_name: None,
+            suppress_compile_revision_bump: false,
+            persist_global_library: true,
             pending_unsaved_action: None,
             android_pending_after_save: None,
             allow_close_now: false,
@@ -533,6 +620,30 @@ impl Default for UiState {
             show_command_palette: false,
             command_palette_query: String::new(),
             show_logic_analyzer: false,
+            bottom_drawer_tab: BottomDrawerTab::Waves,
+            show_hardware_monitor: false,
+            show_assembler_studio: false,
+            assembler_source: crate::engine::IsaDefinition::mini_risc16()
+                .sample_program()
+                .to_string(),
+            assembler_target_comp_id: None,
+            assembler_isa_idx: 1,
+            assembler_custom_isa_json: String::new(),
+            assembler_show_isa_editor: false,
+            assembler_status: String::new(),
+            assembler_errors: Vec::new(),
+            debugger_bp_addr_input: "0x00".to_string(),
+            debugger_bp_tick_input: "100".to_string(),
+            debugger_step_n_input: 10,
+            active_monitor_display_id: None,
+            monitor_zoom: 0,
+            monitor_capture_keys: true,
+            last_keyboard_mask: 0,
+            active_uart_comp_id: None,
+            hex_inspector_page: 0,
+            hex_inspector_comp_id: None,
+            peripheral_status_msg: String::new(),
+            display_textures: std::cell::RefCell::new(HashMap::new()),
             show_minimap: true,
             show_grid: true,
             snap_to_grid: true,
@@ -652,10 +763,13 @@ pub struct CachedRenderGeometry {
 #[derive(Default)]
 pub struct WireRenderScratch {
     pub final_segments: Vec<(Vec2, Vec2, bool, bool)>,
-    pub bridge_arcs: Vec<(Vec2, f32, Vec2)>,
+    pub bridge_arcs: Vec<(Vec2, f32, Vec2, f32)>,
     pub holes: Vec<(f32, f32)>,
     pub merged_holes: Vec<(f32, f32)>,
     pub visible_intervals: Vec<(f32, f32)>,
+    pub raw_points: Vec<Vec2>,
+    pub poly_points: Vec<egui::Pos2>,
+    pub dashed_shapes: Vec<egui::Shape>,
 }
 
 impl WireRenderScratch {
@@ -665,6 +779,9 @@ impl WireRenderScratch {
         self.holes.clear();
         self.merged_holes.clear();
         self.visible_intervals.clear();
+        self.raw_points.clear();
+        self.poly_points.clear();
+        self.dashed_shapes.clear();
     }
 }
 
