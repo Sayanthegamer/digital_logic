@@ -33,9 +33,16 @@ pub struct ProjectFileRef<'a> {
 
 impl Editor {
     pub fn save_to_path<P: AsRef<std::path::Path>>(
-        &self,
+        &mut self,
         path: P,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        if matches!(
+            self.canvas.editing_target,
+            crate::editor::state::EditingTarget::LibraryChip(_)
+        ) {
+            self.save_and_repack_blueprint();
+        }
+
         let project = ProjectFileRef {
             library: &self.engine.library,
             components: &self.circuit.components,
@@ -50,6 +57,7 @@ impl Editor {
         let mut file = std::fs::File::create(path)?;
         use std::io::Write;
         file.write_all(serialized.as_bytes())?;
+        self.mark_workspace_saved();
         Ok(())
     }
 
@@ -114,9 +122,27 @@ impl Editor {
                 self.circuit.annotations = project.annotations;
                 self.circuit.color_overrides = project.color_overrides;
                 self.circuit.wire_nudges = project.wire_nudges.into_iter().collect();
+
+                // Reset stale workspace/tab/selection/history state from any prior circuit
+                self.canvas.editing_target = crate::editor::state::EditingTarget::MainCanvas;
+                self.canvas.open_tabs = vec![crate::editor::state::EditingTarget::MainCanvas];
+                self.canvas.stashed_main_canvas = None;
+                self.canvas.stashed_main_history = None;
+                self.canvas.stashed_main_chip_name = None;
                 self.canvas.selected_comp_id = None;
+                self.canvas.selected_comp_ids.clear();
+                self.canvas.selected_connections.clear();
                 self.canvas.selected_annotation_idx = None;
+                self.canvas.clear_interaction_modes();
                 self.canvas.inspection_path.clear();
+                self.canvas.inspection_camera_stack.clear();
+                *self.canvas.inspection_cache.borrow_mut() = None;
+                self.history.undo_stack.clear();
+                self.history.redo_stack.clear();
+                self.ui.chip_name_input = "MY_CHIP".to_string();
+                self.ui.opened_blueprint_hash = None;
+                self.ui.show_context_menu = None;
+
                 // Clear previous simulator states before compiling a freshly loaded project
                 self.engine.visual_to_sim_map.clear();
                 self.engine.component_ports.clear();
@@ -125,6 +151,8 @@ impl Editor {
                 self.engine.dynamic_resolvers.clear();
                 self.engine.instance_tree = crate::engine::types::InstanceTree::default();
                 self.engine.active_clocks.clear();
+                self.engine.pinned_probes.clear();
+                self.engine.local_probe_history.clear();
                 self.compile();
                 crate::editor::layout::resolve_horizontal_overlaps(
                     &mut self.circuit.components,
@@ -132,23 +160,27 @@ impl Editor {
                 );
                 self.recompute_wire_offsets(None);
                 self.rebuild_spatial_grid();
+                self.mark_workspace_saved();
                 return true;
             }
         }
         false
     }
 
-    pub fn save_project(&self) {
+    pub fn save_project(&mut self) -> bool {
         #[cfg(not(target_os = "android"))]
         {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("Logic Simulator Projects", &["logic", "json"])
                 .set_directory(".")
                 .save_file()
-                && let Err(err) = self.save_to_path(path)
             {
-                eprintln!("Failed to save project: {err}");
+                match self.save_to_path(path) {
+                    Ok(()) => return true,
+                    Err(err) => eprintln!("Failed to save project: {err}"),
+                }
             }
+            false
         }
 
         #[cfg(target_os = "android")]
@@ -160,14 +192,18 @@ impl Editor {
                 Ok(dir) => dir,
                 Err(err) => {
                     eprintln!("Failed to resolve Android files dir: {err}");
-                    return;
+                    return false;
                 }
             };
 
             let mut save_path = path;
             save_path.push("project_save.logic");
-            if let Err(err) = self.save_to_path(save_path) {
-                eprintln!("Failed to save project: {err}");
+            match self.save_to_path(save_path) {
+                Ok(()) => true,
+                Err(err) => {
+                    eprintln!("Failed to save project: {err}");
+                    false
+                }
             }
         }
     }

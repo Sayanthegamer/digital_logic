@@ -29,6 +29,15 @@ impl Editor {
     }
 
     pub fn animate_camera_step(&mut self, dt: f32) {
+        if !self.ui.smooth_camera {
+            if let Some(tz) = self.canvas.target_zoom.take() {
+                self.canvas.zoom = tz;
+            }
+            if let Some(tp) = self.canvas.target_pan.take() {
+                self.canvas.pan = tp;
+            }
+            return;
+        }
         let alpha = (1.0 - (-14.0 * dt.clamp(1e-4, 0.1)).exp()).clamp(0.0, 1.0);
         if let Some(tz) = self.canvas.target_zoom {
             if (tz - self.canvas.zoom).abs() < 0.002 {

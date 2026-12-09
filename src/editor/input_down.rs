@@ -7,10 +7,14 @@ impl Editor {
         // Drag component (multi-selection snapped drag)
         if let Some(_comp_id) = self.canvas.dragging_comp_id {
             let translation = mouse_pos_world - self.canvas.drag_offset;
-            let mut snapped_translation = Vec2::new(
-                (translation.x / 20.0).round() * 20.0,
-                (translation.y / 20.0).round() * 20.0,
-            );
+            let mut snapped_translation = if self.ui.snap_to_grid {
+                Vec2::new(
+                    (translation.x / 20.0).round() * 20.0,
+                    (translation.y / 20.0).round() * 20.0,
+                )
+            } else {
+                translation
+            };
 
             // Magnetic Alignment Snapping override
             if let Some(&first_drag_id) = self.canvas.drag_start_positions.keys().next()
@@ -296,10 +300,14 @@ impl Editor {
             && idx < self.circuit.annotations.len()
         {
             let target_pos = mouse_pos_world + self.canvas.drag_offset;
-            self.circuit.annotations[idx].pos = Vec2::new(
-                (target_pos.x / 20.0).round() * 20.0,
-                (target_pos.y / 20.0).round() * 20.0,
-            );
+            self.circuit.annotations[idx].pos = if self.ui.snap_to_grid {
+                Vec2::new(
+                    (target_pos.x / 20.0).round() * 20.0,
+                    (target_pos.y / 20.0).round() * 20.0,
+                )
+            } else {
+                target_pos
+            };
         }
 
         // Drag wire nudge

@@ -38,21 +38,37 @@ impl Editor {
                 self.canvas.selected_tool = None;
                 self.canvas.selected_comp_id = None;
                 self.ui.show_command_palette = false;
+                self.ui.show_context_menu = None;
             }
             if fi.ctrl_down && fi.s_pressed {
-                self.save_project();
+                #[cfg(target_os = "android")]
+                {
+                    self.ui.show_android_file_dialog =
+                        Some(crate::editor::state::AndroidFileDialogMode::Save);
+                    self.ui.android_file_dialog_status.clear();
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    let _ = self.save_project();
+                }
             }
             if fi.ctrl_down && fi.l_pressed {
-                self.load_project();
+                self.request_load_project(true);
             }
             if fi.g_pressed {
                 self.verify_grid();
             }
             if fi.f11_pressed {
-                self.generate_hot_reload_test();
+                self.request_unsaved_guard_or_run(
+                    crate::editor::state::PendingUnsavedAction::GenerateOscillationTest,
+                );
             }
             if fi.f12_pressed {
-                self.generate_stress_test(self.ui.stress_test_size);
+                self.request_unsaved_guard_or_run(
+                    crate::editor::state::PendingUnsavedAction::GenerateStressTest(
+                        self.ui.stress_test_size,
+                    ),
+                );
             }
             if fi.f6_pressed {
                 self.ui.show_debug_suite = !self.ui.show_debug_suite;

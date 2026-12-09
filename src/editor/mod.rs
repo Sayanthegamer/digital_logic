@@ -155,6 +155,9 @@ impl Editor {
             global_library: global_library::load_global_library(),
         };
 
+        let settings = state::load_app_settings();
+        editor.apply_loaded_settings(&settings);
+
         // If global library has chips, use them; otherwise set up defaults and save
         if editor.global_library.to_flat_list().is_empty() {
             editor.setup_default_library();
@@ -168,7 +171,373 @@ impl Editor {
         }
         editor.rebuild_comp_map();
         editor.compile();
+        editor.mark_workspace_saved();
         editor
+    }
+
+    pub fn apply_loaded_settings(&mut self, settings: &state::AppSettings) {
+        self.ui.is_fullscreen = settings.is_fullscreen;
+        self.ui.resolution_idx = settings.resolution_idx.min(4);
+        self.ui.ui_scale = settings.ui_scale.clamp(0.6, 2.5);
+        self.ui.temp_is_fullscreen = self.ui.is_fullscreen;
+        self.ui.temp_resolution_idx = self.ui.resolution_idx;
+        self.ui.temp_ui_scale = self.ui.ui_scale;
+        self.ui.prev_is_fullscreen = self.ui.is_fullscreen;
+        self.ui.prev_resolution_idx = self.ui.resolution_idx;
+        self.ui.show_grid = settings.show_grid;
+        self.ui.snap_to_grid = settings.snap_to_grid;
+        self.ui.show_minimap = settings.show_minimap;
+        self.ui.show_wire_bridges = settings.show_wire_bridges;
+        self.ui.smooth_camera = settings.smooth_camera;
+        self.ui.show_left_rail = settings.show_left_rail;
+        self.ui.show_right_rail = settings.show_right_rail;
+        self.ui.debug_single_thread = settings.single_threaded_sim;
+        self.engine.ticks_per_frame = settings.default_ticks_per_frame.clamp(1, 500);
+        self.engine
+            .simulator
+            .set_single_threaded(settings.single_threaded_sim);
+    }
+
+    pub fn current_app_settings(&self) -> state::AppSettings {
+        state::AppSettings {
+            is_fullscreen: self.ui.is_fullscreen,
+            resolution_idx: self.ui.resolution_idx.min(4),
+            ui_scale: self.ui.ui_scale.clamp(0.6, 2.5),
+            show_grid: self.ui.show_grid,
+            snap_to_grid: self.ui.snap_to_grid,
+            show_minimap: self.ui.show_minimap,
+            show_wire_bridges: self.ui.show_wire_bridges,
+            smooth_camera: self.ui.smooth_camera,
+            show_left_rail: self.ui.show_left_rail,
+            show_right_rail: self.ui.show_right_rail,
+            default_ticks_per_frame: self.engine.ticks_per_frame.clamp(1, 500),
+            single_threaded_sim: self.ui.debug_single_thread,
+        }
+    }
+
+    pub fn save_current_settings(&self) {
+        state::save_app_settings(&self.current_app_settings());
+    }
+
+    pub fn reset_settings_to_defaults(&mut self) {
+        let defaults = state::AppSettings::default();
+        self.apply_loaded_settings(&defaults);
+        self.ui.resolution_revert_timer = None;
+        self.ui
+            .pending_viewport_commands
+            .push(egui::ViewportCommand::Fullscreen(false));
+        self.ui
+            .pending_viewport_commands
+            .push(egui::ViewportCommand::InnerSize(egui::vec2(1280.0, 720.0)));
+        state::save_app_settings(&defaults);
+    }
+
+    fn hash_circuit_parts(
+        components: &[types::VisualComponent],
+        connections: &[types::VisualConnection],
+        annotations: &[types::TextAnnotation],
+        wire_nudges: &std::collections::HashMap<types::VisualConnection, f32>,
+        color_overrides: &color_coding::ColorOverrides,
+        extra_label: Option<&str>,
+    ) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        let mut hasher = DefaultHasher::new();
+        components.len().hash(&mut hasher);
+        for c in components {
+            c.id.hash(&mut hasher);
+            format!("{:?}", c.comp_type).hash(&mut hasher);
+            c.pos.x.to_bits().hash(&mut hasher);
+            c.pos.y.to_bits().hash(&mut hasher);
+            c.width.to_bits().hash(&mut hasher);
+            c.height.to_bits().hash(&mut hasher);
+            c.label.hash(&mut hasher);
+            c.clock_period.hash(&mut hasher);
+            c.bus_width.hash(&mut hasher);
+            if let Some(col) = c.color {
+                for ch in col {
+                    ch.to_bits().hash(&mut hasher);
+                }
+            } else {
+                0u8.hash(&mut hasher);
+            }
+        }
+        connections.len().hash(&mut hasher);
+        for conn in connections {
+            conn.hash(&mut hasher);
+        }
+        annotations.len().hash(&mut hasher);
+        for ann in annotations {
+            ann.text.hash(&mut hasher);
+            ann.pos.x.to_bits().hash(&mut hasher);
+            ann.pos.y.to_bits().hash(&mut hasher);
+        }
+        let mut nudges: Vec<_> = wire_nudges.iter().collect();
+        nudges.sort_by_key(|(k, _)| (k.src_comp_id, k.src_port, k.tgt_comp_id, k.tgt_port));
+        nudges.len().hash(&mut hasher);
+        for (k, v) in nudges {
+            k.hash(&mut hasher);
+            v.to_bits().hash(&mut hasher);
+        }
+        let mut comp_cols: Vec<_> = color_overrides.component_colors.iter().collect();
+        comp_cols.sort_by_key(|(id, _)| **id);
+        comp_cols.len().hash(&mut hasher);
+        for (id, col) in comp_cols {
+            id.hash(&mut hasher);
+            for ch in col {
+                ch.to_bits().hash(&mut hasher);
+            }
+        }
+        let mut wire_cols: Vec<_> = color_overrides.connection_colors.iter().collect();
+        wire_cols.sort_by_key(|(k, _)| k.as_str());
+        wire_cols.len().hash(&mut hasher);
+        for (k, col) in wire_cols {
+            k.hash(&mut hasher);
+            for ch in col {
+                ch.to_bits().hash(&mut hasher);
+            }
+        }
+        extra_label.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    pub fn compute_main_workspace_hash(&self) -> u64 {
+        if matches!(
+            self.canvas.editing_target,
+            state::EditingTarget::LibraryChip(_)
+        ) && let Some(ref stashed) = self.canvas.stashed_main_canvas
+        {
+            return Self::hash_circuit_parts(
+                &stashed.components,
+                &stashed.connections,
+                &stashed.annotations,
+                &stashed.wire_nudges,
+                &self.circuit.color_overrides,
+                None,
+            );
+        }
+        Self::hash_circuit_parts(
+            &self.circuit.components,
+            &self.circuit.connections,
+            &self.circuit.annotations,
+            &self.circuit.wire_nudges,
+            &self.circuit.color_overrides,
+            None,
+        )
+    }
+
+    fn compute_active_blueprint_hash(&self) -> u64 {
+        Self::hash_circuit_parts(
+            &self.circuit.components,
+            &self.circuit.connections,
+            &self.circuit.annotations,
+            &self.circuit.wire_nudges,
+            &color_coding::ColorOverrides::default(),
+            Some(&self.ui.chip_name_input),
+        )
+    }
+
+    pub fn mark_workspace_saved(&mut self) {
+        self.ui.saved_workspace_hash = self.compute_main_workspace_hash();
+    }
+
+    pub fn has_unsaved_main_workspace_changes(&self) -> bool {
+        self.compute_main_workspace_hash() != self.ui.saved_workspace_hash
+    }
+
+    pub fn has_unsaved_blueprint_changes(&self) -> bool {
+        matches!(
+            self.canvas.editing_target,
+            state::EditingTarget::LibraryChip(_)
+        ) && self
+            .ui
+            .opened_blueprint_hash
+            .is_some_and(|h| h != self.compute_active_blueprint_hash())
+    }
+
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.has_unsaved_main_workspace_changes() || self.has_unsaved_blueprint_changes()
+    }
+
+    pub fn has_open_workspace(&self) -> bool {
+        if matches!(
+            self.canvas.editing_target,
+            state::EditingTarget::LibraryChip(_)
+        ) {
+            return true;
+        }
+        !self.circuit.components.is_empty()
+            || !self.circuit.connections.is_empty()
+            || !self.circuit.annotations.is_empty()
+            || self.has_unsaved_main_workspace_changes()
+    }
+
+    /// Resets the active workspace to a clean empty schematic while preserving
+    /// the background simulation worker, global library, and user display settings.
+    pub fn reset_workspace(&mut self) {
+        self.circuit = circuit_model::CircuitModel::default();
+        self.history = state::HistoryManager::default();
+        self.canvas = CanvasState::default();
+
+        let worker = self.engine.worker.take();
+        let is_playing = self.engine.is_playing;
+        let ticks_per_frame = self.engine.ticks_per_frame;
+        self.engine = EngineState::default();
+        self.engine.worker = worker;
+        self.engine.is_playing = is_playing;
+        self.engine.ticks_per_frame = ticks_per_frame;
+        self.engine.library = self.global_library.to_flat_list();
+
+        self.ui.chip_name_input = "MY_CHIP".to_string();
+        self.ui.show_context_menu = None;
+        self.ui.show_command_palette = false;
+        self.ui.opened_blueprint_hash = None;
+        self.ui.pending_unsaved_action = None;
+        self.ui.android_pending_after_save = None;
+        self.ui.allow_close_now = false;
+
+        self.rebuild_comp_map();
+        self.compile();
+        self.rebuild_spatial_grid();
+        self.mark_workspace_saved();
+    }
+
+    fn execute_workspace_action(&mut self, action: state::PendingUnsavedAction) {
+        match action {
+            state::PendingUnsavedAction::ExitApp => {
+                self.ui.allow_close_now = true;
+                self.ui
+                    .pending_viewport_commands
+                    .push(egui::ViewportCommand::Close);
+            }
+            state::PendingUnsavedAction::GoToMainMenu => {
+                self.ui.show_context_menu = None;
+                self.ui.show_command_palette = false;
+                self.ui.mode = state::AppMode::MainMenu;
+            }
+            state::PendingUnsavedAction::NewWorkspace => {
+                self.reset_workspace();
+                self.ui.mode = state::AppMode::Editor;
+            }
+            state::PendingUnsavedAction::LoadProject { enter_editor } => {
+                #[cfg(target_os = "android")]
+                {
+                    self.ui.show_android_file_dialog = Some(state::AndroidFileDialogMode::Load);
+                    self.ui.android_file_dialog_status.clear();
+                    let _ = enter_editor;
+                }
+                #[cfg(not(target_os = "android"))]
+                if self.load_project() && enter_editor {
+                    self.ui.mode = state::AppMode::Editor;
+                }
+            }
+            state::PendingUnsavedAction::CancelBlueprintTab => {
+                self.cancel_and_return();
+            }
+            state::PendingUnsavedAction::GenerateStressTest(size) => {
+                self.generate_stress_test(size);
+            }
+            state::PendingUnsavedAction::GenerateOscillationTest => {
+                self.generate_oscillation_test();
+            }
+        }
+    }
+
+    pub fn request_unsaved_guard_or_run(&mut self, action: state::PendingUnsavedAction) {
+        let dirty = match action {
+            state::PendingUnsavedAction::CancelBlueprintTab => self.has_unsaved_blueprint_changes(),
+            _ => self.has_unsaved_changes(),
+        };
+        if dirty {
+            self.ui.pending_unsaved_action = Some(action);
+        } else {
+            self.execute_workspace_action(action);
+        }
+    }
+
+    pub fn request_go_to_main_menu(&mut self) {
+        self.request_unsaved_guard_or_run(state::PendingUnsavedAction::GoToMainMenu);
+    }
+
+    pub fn request_new_workspace(&mut self) {
+        self.request_unsaved_guard_or_run(state::PendingUnsavedAction::NewWorkspace);
+    }
+
+    pub fn request_load_project(&mut self, enter_editor: bool) {
+        self.request_unsaved_guard_or_run(state::PendingUnsavedAction::LoadProject {
+            enter_editor,
+        });
+    }
+
+    pub fn request_cancel_blueprint_tab(&mut self) {
+        self.request_unsaved_guard_or_run(state::PendingUnsavedAction::CancelBlueprintTab);
+    }
+
+    pub fn request_exit_app(&mut self) {
+        self.request_unsaved_guard_or_run(state::PendingUnsavedAction::ExitApp);
+    }
+
+    pub fn cancel_unsaved_action(&mut self) {
+        self.ui.pending_unsaved_action = None;
+        self.ui.android_pending_after_save = None;
+        self.ui.allow_close_now = false;
+    }
+
+    pub fn confirm_discard_unsaved_and_execute(&mut self) {
+        let Some(action) = self.ui.pending_unsaved_action.take() else {
+            return;
+        };
+        match action {
+            state::PendingUnsavedAction::GoToMainMenu => {
+                self.reset_workspace();
+                self.ui.mode = state::AppMode::MainMenu;
+            }
+            state::PendingUnsavedAction::ExitApp
+            | state::PendingUnsavedAction::NewWorkspace
+            | state::PendingUnsavedAction::LoadProject { .. }
+            | state::PendingUnsavedAction::CancelBlueprintTab
+            | state::PendingUnsavedAction::GenerateStressTest(_)
+            | state::PendingUnsavedAction::GenerateOscillationTest => {
+                self.execute_workspace_action(action);
+            }
+        }
+    }
+
+    pub fn confirm_save_unsaved_and_execute(&mut self) {
+        let Some(action) = self.ui.pending_unsaved_action else {
+            return;
+        };
+
+        if matches!(
+            self.canvas.editing_target,
+            state::EditingTarget::LibraryChip(_)
+        ) {
+            self.save_and_repack_blueprint();
+            if action == state::PendingUnsavedAction::CancelBlueprintTab {
+                self.ui.pending_unsaved_action = None;
+                return;
+            }
+            // If main workspace was otherwise clean/empty after saving the chip tab, proceed immediately
+            if !self.has_unsaved_main_workspace_changes() {
+                self.ui.pending_unsaved_action = None;
+                self.execute_workspace_action(action);
+                return;
+            }
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            self.ui.pending_unsaved_action = None;
+            self.ui.android_pending_after_save = Some(action);
+            self.ui.show_android_file_dialog = Some(state::AndroidFileDialogMode::Save);
+            self.ui.android_file_dialog_status.clear();
+        }
+        #[cfg(not(target_os = "android"))]
+        if self.save_project() {
+            self.ui.pending_unsaved_action = None;
+            self.execute_workspace_action(action);
+        }
     }
 
     #[inline(always)]
@@ -394,6 +763,42 @@ impl Editor {
         let q = query.trim().to_lowercase();
         let mut items = vec![
             CommandPaletteItem {
+                id: "action:main_menu".into(),
+                title: "Return to Main Menu".into(),
+                category: "Navigation".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "action:global_vault".into(),
+                title: "Open Global Chip Vault".into(),
+                category: "Navigation".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "action:new_workspace".into(),
+                title: "New Workspace".into(),
+                category: "File".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
+                id: "action:save_project".into(),
+                title: "Save Project".into(),
+                category: "File".into(),
+                shortcut: Some("Ctrl+S"),
+            },
+            CommandPaletteItem {
+                id: "action:load_project".into(),
+                title: "Load Project".into(),
+                category: "File".into(),
+                shortcut: Some("Ctrl+L"),
+            },
+            CommandPaletteItem {
+                id: "action:open_settings".into(),
+                title: "Open Settings".into(),
+                category: "Navigation".into(),
+                shortcut: None,
+            },
+            CommandPaletteItem {
                 id: "action:toggle_play".into(),
                 title: if self.engine.is_playing {
                     "Pause Simulation".into()
@@ -497,6 +902,31 @@ impl Editor {
 
     pub fn execute_command_palette_item(&mut self, id: &str) {
         match id {
+            "action:main_menu" => self.request_go_to_main_menu(),
+            "action:global_vault" => {
+                self.ui.global_lib_return_mode = state::AppMode::Editor;
+                self.ui.global_lib_status.clear();
+                self.ui.mode = state::AppMode::GlobalLibraryManager;
+            }
+            "action:new_workspace" => self.request_new_workspace(),
+            "action:save_project" => {
+                #[cfg(target_os = "android")]
+                {
+                    self.ui.show_android_file_dialog = Some(state::AndroidFileDialogMode::Save);
+                    self.ui.android_file_dialog_status.clear();
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    let _ = self.save_project();
+                }
+            }
+            "action:load_project" => self.request_load_project(true),
+            "action:open_settings" => {
+                self.ui.show_settings = true;
+                self.ui.temp_is_fullscreen = self.ui.is_fullscreen;
+                self.ui.temp_resolution_idx = self.ui.resolution_idx;
+                self.ui.temp_ui_scale = self.ui.ui_scale;
+            }
             "action:toggle_play" => self.engine.is_playing = !self.engine.is_playing,
             "action:step" => {
                 if let Some(ref worker) = self.engine.worker {
@@ -715,7 +1145,18 @@ impl Editor {
         self.ui.frame_dt = dt;
         self.ui.fps = (1.0 / dt).round() as i32;
 
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.ui.allow_close_now
+            && self.has_unsaved_changes()
+        {
+            self.ui
+                .pending_viewport_commands
+                .push(egui::ViewportCommand::CancelClose);
+            self.ui.pending_unsaved_action = Some(state::PendingUnsavedAction::ExitApp);
+        }
+
         self.animate_camera_step(dt);
+        self.update_resolution_revert_timer();
 
         // 1. Process and render egui panels & overlays (establishes `canvas_viewport` & `egui_wants_pointer`)
         self.draw_gui(ctx);
@@ -724,20 +1165,29 @@ impl Editor {
         self.canvas.frame_input = state::FrameInput::from_egui(ctx, self.canvas.last_mouse_pos);
         self.update();
 
-        // 3. Draw 2D logic canvas in the background layer, clipped to the live editor viewport
+        // 3. Draw 2D logic canvas (in Editor) or only the background grid (in overlay screens)
         let bg_painter = ctx.layer_painter(egui::LayerId::background());
-        let canvas_painter = if self.ui.mode == state::AppMode::Editor
-            && let Some((vx, vy, vw, vh)) = self.ui.canvas_viewport
-        {
-            let vp_rect =
-                egui::Rect::from_min_size(egui::pos2(vx, vy), egui::vec2(vw.max(1.0), vh.max(1.0)));
-            bg_painter.with_clip_rect(vp_rect)
+        if self.ui.mode == state::AppMode::Editor {
+            let is_mobile = self
+                .ui
+                .force_mobile_for_test
+                .unwrap_or_else(|| self.screen_width() < 720.0);
+            let canvas_painter =
+                if !is_mobile && let Some((vx, vy, vw, vh)) = self.ui.canvas_viewport {
+                    let vp_rect = egui::Rect::from_min_size(
+                        egui::pos2(vx, vy),
+                        egui::vec2(vw.max(1.0), vh.max(1.0)),
+                    );
+                    bg_painter.with_clip_rect(vp_rect)
+                } else {
+                    bg_painter
+                };
+            self.draw_on_painter(&canvas_painter);
         } else {
-            bg_painter
-        };
-        self.draw_on_painter(&canvas_painter);
+            self.draw_background_grid(&bg_painter);
+        }
 
-        // 4. Flush any pending viewport commands (fullscreen / resolution changes)
+        // 4. Flush any pending viewport commands (fullscreen / resolution / close interception)
         for cmd in self.ui.pending_viewport_commands.drain(..) {
             ctx.send_viewport_cmd(cmd);
         }
@@ -1432,6 +1882,32 @@ impl Editor {
             return;
         }
 
+        // Keep GlobalLibrary and Engine library strictly synchronized when reordering within a group
+        let global_len = self.global_library.to_flat_list().len();
+        if global_len == len {
+            let from_loc = self.global_library.flat_index_to_location(from);
+            let to_loc = self.global_library.flat_index_to_location(to);
+            match (from_loc, to_loc) {
+                (
+                    Some(global_library::ChipLocation::Ungrouped(f_idx)),
+                    Some(global_library::ChipLocation::Ungrouped(t_idx)),
+                ) => {
+                    let chip = self.global_library.ungrouped.remove(f_idx);
+                    self.global_library.ungrouped.insert(t_idx, chip);
+                }
+                (
+                    Some(global_library::ChipLocation::InFolder(f_fi, f_ci)),
+                    Some(global_library::ChipLocation::InFolder(t_fi, t_ci)),
+                ) if f_fi == t_fi => {
+                    let chip = self.global_library.folders[f_fi].chips.remove(f_ci);
+                    self.global_library.folders[t_fi].chips.insert(t_ci, chip);
+                }
+                _ => {
+                    return;
+                }
+            }
+        }
+
         let mut new_order: Vec<usize> = (0..len).collect();
         let item = new_order.remove(from);
         new_order.insert(to, item);
@@ -1446,12 +1922,6 @@ impl Editor {
             new_library.push(self.engine.library[old_idx].clone());
         }
         self.engine.library = new_library;
-
-        // Also reorder inside ungrouped or folder if both indices belong to the same group
-        if from < self.global_library.ungrouped.len() && to < self.global_library.ungrouped.len() {
-            let chip = self.global_library.ungrouped.remove(from);
-            self.global_library.ungrouped.insert(to, chip);
-        }
 
         self.apply_library_index_map(&map);
         global_library::save_global_library(&self.global_library);

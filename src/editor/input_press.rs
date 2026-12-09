@@ -5,6 +5,7 @@ use crate::engine::ComponentType;
 
 impl Editor {
     pub fn handle_canvas_left_press(&mut self, mouse_pos_world: Vec2) {
+        self.ui.show_context_menu = None;
         // Click on floating corner minimap to pan camera smoothly
         if self.ui.show_minimap && self.circuit.components.len() >= 12 {
             let sw = self.screen_width();
@@ -230,10 +231,14 @@ impl Editor {
 
                     let new_id = self.circuit.next_component_id;
                     let target_pos = mouse_pos_world - Vec2::new(width / 2.0, height / 2.0);
-                    let snapped_pos = Vec2::new(
-                        (target_pos.x / 20.0).round() * 20.0,
-                        (target_pos.y / 20.0).round() * 20.0,
-                    );
+                    let snapped_pos = if self.ui.snap_to_grid {
+                        Vec2::new(
+                            (target_pos.x / 20.0).round() * 20.0,
+                            (target_pos.y / 20.0).round() * 20.0,
+                        )
+                    } else {
+                        target_pos
+                    };
                     let clock_period = match comp_type {
                         ComponentType::Clock => Some(20),
                         _ => None,

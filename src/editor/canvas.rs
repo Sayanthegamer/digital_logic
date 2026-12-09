@@ -1440,6 +1440,7 @@ impl Editor {
         self.canvas.pan = Vec2::new(0.0, 0.0);
         self.compile();
         self.center_camera_on_components();
+        self.ui.opened_blueprint_hash = Some(self.compute_active_blueprint_hash());
     }
 
     pub fn center_camera_on_components(&mut self) {
@@ -1575,6 +1576,7 @@ impl Editor {
             }
 
             self.canvas.editing_target = EditingTarget::MainCanvas;
+            self.ui.opened_blueprint_hash = None;
             self.engine.compiled_components.clear();
             self.compile();
         }
@@ -1602,6 +1604,7 @@ impl Editor {
             }
 
             self.canvas.editing_target = EditingTarget::MainCanvas;
+            self.ui.opened_blueprint_hash = None;
             self.engine.compiled_components.clear();
             self.compile();
         }

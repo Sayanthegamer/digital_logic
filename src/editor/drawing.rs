@@ -162,7 +162,8 @@ impl Editor {
                 .is_some_and(|c| c.comp_type == ComponentType::BusSplitter && conn.tgt_port == 0)
     }
 
-    pub fn draw_on_painter(&mut self, painter: &egui::Painter) {
+    /// Draws only the deep-obsidian canvas background and 2-tier precision dot/crosshair grid.
+    pub fn draw_background_grid(&self, painter: &egui::Painter) {
         let sw = self.screen_width();
         let sh = self.screen_height();
 
@@ -170,7 +171,7 @@ impl Editor {
         draw_rect(painter, 0.0, 0.0, sw, sh, theme::BG_CANVAS.mq());
 
         // Adaptive 2-tier precision grid (minor dots + major crosshairs every 5 cells)
-        if self.canvas.zoom >= 0.20 {
+        if self.ui.show_grid && self.canvas.zoom >= 0.20 {
             let cell_size = (40.0 * self.canvas.zoom).max(6.0);
             let major_period = 5i32;
 
@@ -225,6 +226,13 @@ impl Editor {
                 }
             }
         }
+    }
+
+    pub fn draw_on_painter(&mut self, painter: &egui::Painter) {
+        let sw = self.screen_width();
+        let sh = self.screen_height();
+
+        self.draw_background_grid(painter);
 
         if !self.canvas.inspection_path.is_empty() {
             self.draw_inspection_view(painter);
@@ -247,8 +255,9 @@ impl Editor {
             (bottom_right.y - top_left.y).max(1.0),
         );
         let viewport_pad = 500.0;
-        let zoom_bridge_enabled =
-            self.canvas.zoom >= 0.38 && self.circuit.connections.len() <= 2_500;
+        let zoom_bridge_enabled = self.ui.show_wire_bridges
+            && self.canvas.zoom >= 0.38
+            && self.circuit.connections.len() <= 2_500;
 
         let needs_cache_rebuild = {
             let cache = self.canvas.render_cache.borrow();
@@ -1450,9 +1459,15 @@ impl Editor {
         // Bottom-left compact viewport status HUD pill (editor mode only)
         let (vx, vy, vw, vh) = self.ui.canvas_viewport.unwrap_or((0.0, 0.0, sw, sh));
         if self.ui.mode == crate::editor::state::AppMode::Editor && vw >= 420.0 && vh >= 240.0 {
+            let snap_label = if self.ui.snap_to_grid {
+                "snap 20px"
+            } else {
+                "free move"
+            };
             let status_txt = format!(
-                "{}%  •  snap 20px  •  {} blocks",
+                "{}%  •  {}  •  {} blocks",
                 (self.canvas.zoom * 100.0).round() as i32,
+                snap_label,
                 self.circuit.components.len()
             );
             let pill_w = (status_txt.chars().count() as f32 * 6.4) + 20.0;

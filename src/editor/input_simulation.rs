@@ -73,17 +73,20 @@ impl Editor {
                     (1600, 900),
                     (1920, 1080),
                 ];
-                let r = resolutions[self.ui.resolution_idx];
+                let r = resolutions[self.ui.resolution_idx.min(resolutions.len() - 1)];
                 self.ui
                     .pending_viewport_commands
                     .push(egui::ViewportCommand::Fullscreen(self.ui.is_fullscreen));
-                self.ui
-                    .pending_viewport_commands
-                    .push(egui::ViewportCommand::InnerSize(egui::vec2(
-                        r.0 as f32, r.1 as f32,
-                    )));
+                if !self.ui.is_fullscreen {
+                    self.ui
+                        .pending_viewport_commands
+                        .push(egui::ViewportCommand::InnerSize(egui::vec2(
+                            r.0 as f32, r.1 as f32,
+                        )));
+                }
 
                 self.ui.resolution_revert_timer = None;
+                self.save_current_settings();
             } else {
                 self.ui.resolution_revert_timer = Some(timer);
             }

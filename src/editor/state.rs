@@ -310,6 +310,17 @@ pub enum AndroidFileDialogMode {
     Load,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PendingUnsavedAction {
+    ExitApp,
+    GoToMainMenu,
+    NewWorkspace,
+    LoadProject { enter_editor: bool },
+    CancelBlueprintTab,
+    GenerateStressTest(usize),
+    GenerateOscillationTest,
+}
+
 pub struct UiState {
     pub mode: AppMode,
     pub show_settings: bool,
@@ -362,6 +373,15 @@ pub struct UiState {
 
     // Global library manager state
     pub global_lib_selected_folder: Option<usize>,
+    pub global_lib_return_mode: AppMode,
+    pub global_lib_status: String,
+
+    // Unsaved-changes guard & workspace dirty tracking
+    pub saved_workspace_hash: u64,
+    pub opened_blueprint_hash: Option<u64>,
+    pub pending_unsaved_action: Option<PendingUnsavedAction>,
+    pub android_pending_after_save: Option<PendingUnsavedAction>,
+    pub allow_close_now: bool,
 
     // Context menu state (right-click on chip/wire)
     pub show_context_menu: Option<ContextMenuTarget>,
@@ -375,8 +395,81 @@ pub struct UiState {
     pub command_palette_query: String,
     pub show_logic_analyzer: bool,
     pub show_minimap: bool,
+    pub show_grid: bool,
+    pub snap_to_grid: bool,
+    pub show_wire_bridges: bool,
+    pub smooth_camera: bool,
     pub safe_area_insets: (f32, f32), // (top_dp, bottom_dp)
     pub force_mobile_for_test: Option<bool>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub is_fullscreen: bool,
+    pub resolution_idx: usize,
+    pub ui_scale: f32,
+    pub show_grid: bool,
+    pub snap_to_grid: bool,
+    pub show_minimap: bool,
+    pub show_wire_bridges: bool,
+    pub smooth_camera: bool,
+    pub show_left_rail: bool,
+    pub show_right_rail: bool,
+    pub default_ticks_per_frame: usize,
+    pub single_threaded_sim: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            is_fullscreen: false,
+            resolution_idx: 2, // 1280x720
+            ui_scale: 1.0,
+            show_grid: true,
+            snap_to_grid: true,
+            show_minimap: true,
+            show_wire_bridges: true,
+            smooth_camera: true,
+            show_left_rail: true,
+            show_right_rail: true,
+            default_ticks_per_frame: 1,
+            single_threaded_sim: false,
+        }
+    }
+}
+
+pub fn load_app_settings() -> AppSettings {
+    #[cfg(not(target_os = "android"))]
+    {
+        let path = crate::editor::global_library::get_global_library_dir().join("settings.json");
+        if path.exists()
+            && let Ok(raw) = std::fs::read_to_string(&path)
+            && let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw)
+        {
+            parsed.resolution_idx = parsed.resolution_idx.min(4);
+            parsed.ui_scale = parsed.ui_scale.clamp(0.6, 2.5);
+            parsed.default_ticks_per_frame = parsed.default_ticks_per_frame.clamp(1, 500);
+            return parsed;
+        }
+    }
+    AppSettings::default()
+}
+
+pub fn save_app_settings(settings: &AppSettings) {
+    #[cfg(target_os = "android")]
+    let _ = settings;
+    #[cfg(not(target_os = "android"))]
+    {
+        let dir = crate::editor::global_library::get_global_library_dir();
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let path = dir.join("settings.json");
+        if let Ok(json) = serde_json::to_string_pretty(settings) {
+            let _ = std::fs::write(path, json);
+        }
+    }
 }
 
 impl Default for UiState {
@@ -425,6 +518,13 @@ impl Default for UiState {
             dragging_catalog_idx: None,
             drag_hovered_idx: None,
             global_lib_selected_folder: None,
+            global_lib_return_mode: AppMode::MainMenu,
+            global_lib_status: String::new(),
+            saved_workspace_hash: 0,
+            opened_blueprint_hash: None,
+            pending_unsaved_action: None,
+            android_pending_after_save: None,
+            allow_close_now: false,
             show_context_menu: None,
             context_menu_pos: (0.0, 0.0),
             context_menu_color: [0.4, 0.45, 0.85, 1.0],
@@ -434,6 +534,10 @@ impl Default for UiState {
             command_palette_query: String::new(),
             show_logic_analyzer: false,
             show_minimap: true,
+            show_grid: true,
+            snap_to_grid: true,
+            show_wire_bridges: true,
+            smooth_camera: true,
             safe_area_insets: (0.0, 0.0),
             force_mobile_for_test: None,
         }

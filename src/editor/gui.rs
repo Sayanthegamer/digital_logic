@@ -122,10 +122,18 @@ impl Editor {
         if self.ui.show_command_palette {
             self.draw_command_palette(ctx);
         }
+        self.draw_unsaved_warning_modal(ctx);
 
-        self.ui.egui_wants_pointer =
-            ctx.wants_pointer_input() || ctx.wants_keyboard_input() || ctx.is_pointer_over_area();
-        self.ui.egui_wants_keyboard = ctx.wants_keyboard_input();
+        let modal_open = self.ui.pending_unsaved_action.is_some()
+            || self.ui.show_settings
+            || self.ui.show_command_palette
+            || self.ui.show_android_file_dialog.is_some();
+
+        self.ui.egui_wants_pointer = modal_open
+            || ctx.wants_pointer_input()
+            || ctx.wants_keyboard_input()
+            || ctx.is_pointer_over_area();
+        self.ui.egui_wants_keyboard = modal_open || ctx.wants_keyboard_input();
     }
 
     fn draw_debug_suite(&mut self, ctx: &egui::Context) {
@@ -183,14 +191,27 @@ impl Editor {
                         .range(1..=8),
                 );
             });
+            let stress_size = self.ui.stress_test_size;
+            let mut req_stress = false;
+            let mut req_osc = false;
             ui.horizontal(|ui| {
                 if ui.button("Generate Stress Test!").clicked() {
-                    self.generate_stress_test(self.ui.stress_test_size);
+                    req_stress = true;
                 }
                 if ui.button("Generate Oscillation Crash Test").clicked() {
-                    self.generate_oscillation_test();
+                    req_osc = true;
                 }
             });
+            if req_stress {
+                self.request_unsaved_guard_or_run(
+                    crate::editor::state::PendingUnsavedAction::GenerateStressTest(stress_size),
+                );
+            }
+            if req_osc {
+                self.request_unsaved_guard_or_run(
+                    crate::editor::state::PendingUnsavedAction::GenerateOscillationTest,
+                );
+            }
 
             ui.separator();
             ui.heading("Logging");
@@ -248,10 +269,16 @@ impl Editor {
         let target = self.ui.show_context_menu.clone().unwrap();
         let mut keep_open = true;
 
-        let pos = egui::pos2(self.ui.context_menu_pos.0, self.ui.context_menu_pos.1);
+        let sw = self.screen_width();
+        let sh = self.screen_height();
+        let pos = egui::pos2(
+            self.ui.context_menu_pos.0.clamp(8.0, (sw - 250.0).max(8.0)),
+            self.ui.context_menu_pos.1.clamp(8.0, (sh - 180.0).max(8.0)),
+        );
 
         egui::Window::new("Context Menu")
             .fixed_pos(pos)
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .title_bar(false)
             .resizable(false)
@@ -414,6 +441,9 @@ impl Editor {
             .inner_margin(egui::Margin::symmetric(10, 6));
 
         // Top safe-area transport header
+        let mut req_main_menu = false;
+        let mut req_load = false;
+        let mut req_save = false;
         egui::Window::new("Mobile Top Bar")
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top_inset + 6.0))
             .collapsible(false)
@@ -422,6 +452,14 @@ impl Editor {
             .frame(glass_frame)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    let menu_label = if self.has_unsaved_changes() {
+                        format!("{}•", theme::ICON_HOME)
+                    } else {
+                        theme::ICON_HOME.to_string()
+                    };
+                    if ui.button(menu_label).on_hover_text("Main Menu").clicked() {
+                        req_main_menu = true;
+                    }
                     if !self.canvas.inspection_path.is_empty() && ui.button("← Exit").clicked() {
                         self.exit_inspection_step();
                     }
@@ -506,34 +544,32 @@ impl Editor {
                                 }
 
                                 ui.heading("Options");
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui
+                                        .button(format!("{} Main Menu", theme::ICON_HOME))
+                                        .clicked()
+                                    {
+                                        self.ui.show_menu_mobile = false;
+                                        req_main_menu = true;
+                                    }
                                     if ui.button(format!("{} Save", theme::ICON_SAVE)).clicked() {
-                                        #[cfg(target_os = "android")]
-                                        {
-                                            self.ui.show_android_file_dialog = Some(
-                                                crate::editor::state::AndroidFileDialogMode::Save,
-                                            );
-                                            self.ui.android_file_dialog_status.clear();
-                                        }
-                                        #[cfg(not(target_os = "android"))]
-                                        self.save_project();
+                                        self.ui.show_menu_mobile = false;
+                                        req_save = true;
                                     }
                                     if ui.button(format!("{} Load", theme::ICON_FOLDER)).clicked() {
-                                        #[cfg(target_os = "android")]
-                                        {
-                                            self.ui.show_android_file_dialog = Some(
-                                                crate::editor::state::AndroidFileDialogMode::Load,
-                                            );
-                                            self.ui.android_file_dialog_status.clear();
-                                        }
-                                        #[cfg(not(target_os = "android"))]
-                                        self.load_project();
+                                        self.ui.show_menu_mobile = false;
+                                        req_load = true;
                                     }
                                     if ui
                                         .button(format!("{} Settings", theme::ICON_SETTINGS))
                                         .clicked()
                                     {
                                         self.ui.show_settings = !self.ui.show_settings;
+                                        if self.ui.show_settings {
+                                            self.ui.temp_is_fullscreen = self.ui.is_fullscreen;
+                                            self.ui.temp_resolution_idx = self.ui.resolution_idx;
+                                            self.ui.temp_ui_scale = self.ui.ui_scale;
+                                        }
                                     }
                                 });
 
@@ -580,6 +616,23 @@ impl Editor {
                         });
                 });
         }
+
+        if req_main_menu {
+            self.request_go_to_main_menu();
+        } else if req_load {
+            self.request_load_project(true);
+        } else if req_save {
+            #[cfg(target_os = "android")]
+            {
+                self.ui.show_android_file_dialog =
+                    Some(crate::editor::state::AndroidFileDialogMode::Save);
+                self.ui.android_file_dialog_status.clear();
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                let _ = self.save_project();
+            }
+        }
     }
 
     fn draw_desktop_editor_ui(&mut self, ctx: &egui::Context) {
@@ -608,6 +661,14 @@ impl Editor {
                             ui.scroll_with_delta(egui::vec2(delta, 0.0));
                         }
                         ui.horizontal(|ui| {
+                            if ui
+                                .button(format!("{} Main Menu", theme::ICON_HOME))
+                                .on_hover_text("Return to Main Menu")
+                                .clicked()
+                            {
+                                self.request_go_to_main_menu();
+                            }
+                            ui.separator();
                             let left_lbl = if self.ui.show_left_rail {
                                 "◧ Hide Parts"
                             } else {
@@ -762,6 +823,8 @@ impl Editor {
                                             view_min_y + view_h / 2.0,
                                         ) - Vec2::new(center_x, center_y)
                                             * self.canvas.zoom;
+                                        self.canvas.target_pan = None;
+                                        self.canvas.target_zoom = None;
                                     }
                                     ui.separator();
                                 }
@@ -780,9 +843,25 @@ impl Editor {
                             );
 
                             ui.separator();
+                            let save_btn = if self.has_unsaved_changes() {
+                                egui::Button::new(
+                                    egui::RichText::new(format!("{}*", theme::ICON_SAVE))
+                                        .color(theme::COMP_NAND.egui()),
+                                )
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    theme::COMP_NAND.egui_with_alpha(0.65),
+                                ))
+                            } else {
+                                egui::Button::new(theme::ICON_SAVE)
+                            };
                             if ui
-                                .button(theme::ICON_SAVE)
-                                .on_hover_text("Save Project")
+                                .add(save_btn)
+                                .on_hover_text(if self.has_unsaved_changes() {
+                                    "Save Project (Unsaved changes — Ctrl+S)"
+                                } else {
+                                    "Save Project (Ctrl+S)"
+                                })
                                 .clicked()
                             {
                                 #[cfg(target_os = "android")]
@@ -792,21 +871,16 @@ impl Editor {
                                     self.ui.android_file_dialog_status.clear();
                                 }
                                 #[cfg(not(target_os = "android"))]
-                                self.save_project();
+                                {
+                                    let _ = self.save_project();
+                                }
                             }
                             if ui
                                 .button(theme::ICON_FOLDER)
-                                .on_hover_text("Load Project")
+                                .on_hover_text("Load Project (Ctrl+L)")
                                 .clicked()
                             {
-                                #[cfg(target_os = "android")]
-                                {
-                                    self.ui.show_android_file_dialog =
-                                        Some(crate::editor::state::AndroidFileDialogMode::Load);
-                                    self.ui.android_file_dialog_status.clear();
-                                }
-                                #[cfg(not(target_os = "android"))]
-                                self.load_project();
+                                self.request_load_project(true);
                             }
                             if ui
                                 .button(theme::ICON_IMAGE)
@@ -943,7 +1017,7 @@ impl Editor {
             if requested_repack {
                 self.save_and_repack_blueprint();
             } else if requested_cancel {
-                self.cancel_and_return();
+                self.request_cancel_blueprint_tab();
             } else if let Some(d) = jump_depth {
                 self.jump_to_inspection_depth(d);
             } else if let Some(t) = switch_target {
@@ -1109,12 +1183,22 @@ impl Editor {
     fn draw_command_palette(&mut self, ctx: &egui::Context) {
         let mut open = self.ui.show_command_palette;
         let mut exec_id: Option<String> = None;
+        let sw = self.screen_width();
+        let sh = self.screen_height();
+        let size = egui::vec2(
+            (sw - 24.0).clamp(240.0, 440.0),
+            (sh - 120.0).clamp(180.0, 320.0),
+        );
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            open = false;
+        }
         egui::Window::new("Command Palette [Ctrl+K]")
             .open(&mut open)
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 72.0))
-            .fixed_size(egui::vec2(440.0, 320.0))
+            .fixed_size(size)
             .show(ctx, |ui| {
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.ui.command_palette_query)
@@ -1168,84 +1252,289 @@ impl Editor {
     }
 
     fn draw_settings_dialog(&mut self, ctx: &egui::Context) {
-        if self.ui.show_settings {
-            let mut show_settings = self.ui.show_settings;
-            egui::Window::new("Settings")
-                .open(&mut show_settings)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    if let Some(timer) = self.ui.resolution_revert_timer {
-                        ui.heading("Confirm Resolution Change");
-                        ui.add_space(10.0);
-                        ui.label(format!("Reverting in {:.1}s...", timer));
+        if !self.ui.show_settings {
+            return;
+        }
+
+        let mut show_settings = self.ui.show_settings;
+        let mut close_clicked = false;
+        let mut apply_clicked = false;
+        if self.ui.resolution_revert_timer.is_none()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            show_settings = false;
+        }
+        let sw = self.screen_width();
+        let sh = self.screen_height();
+        let win_w = (sw - 24.0).clamp(260.0, 460.0);
+        let max_scroll_h = (sh - 170.0).clamp(180.0, 460.0);
+
+        egui::Window::new(format!("{} Settings", theme::ICON_SETTINGS))
+            .open(&mut show_settings)
+            .order(egui::Order::Foreground)
+            .resizable(false)
+            .default_width(win_w)
+            .min_width(win_w)
+            .max_width(win_w)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                if let Some(timer) = self.ui.resolution_revert_timer {
+                    ui.heading("Confirm Display Change");
+                    ui.add_space(10.0);
+                    ui.label(format!("Reverting in {:.1}s...", timer));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Keep Changes").clicked() {
+                            self.ui.resolution_revert_timer = None;
+                            self.save_current_settings();
+                        }
+                        if ui.button("Revert Now").clicked() {
+                            self.ui.resolution_revert_timer = Some(0.0);
+                        }
+                    });
+                    return;
+                }
+
+                egui::ScrollArea::vertical()
+                    .id_salt("settings_dialog_scroll")
+                    .max_height(max_scroll_h)
+                    .show(ui, |ui| {
+                        let mut instant_changed = false;
+
+                        ui.heading(
+                            egui::RichText::new("Display")
+                                .size(15.0)
+                                .color(theme::ACCENT_PRIMARY.egui()),
+                        );
+                        ui.add_space(4.0);
+
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            let mut temp_fs = self.ui.temp_is_fullscreen;
+                            ui.checkbox(&mut temp_fs, "Fullscreen");
+                            self.ui.temp_is_fullscreen = temp_fs;
+
+                            let resolutions = &[
+                                (800, 600, "800 x 600"),
+                                (1024, 768, "1024 x 768"),
+                                (1280, 720, "1280 x 720 (Default)"),
+                                (1600, 900, "1600 x 900"),
+                                (1920, 1080, "1920 x 1080"),
+                            ];
+                            let mut temp_res =
+                                self.ui.temp_resolution_idx.min(resolutions.len() - 1);
+                            ui.horizontal(|ui| {
+                                ui.label("Resolution:");
+                                ui.add_enabled_ui(!self.ui.temp_is_fullscreen, |ui| {
+                                    egui::ComboBox::from_id_salt("settings_resolution_combo")
+                                        .selected_text(resolutions[temp_res].2)
+                                        .show_ui(ui, |ui| {
+                                            for (idx, r) in resolutions.iter().enumerate() {
+                                                ui.selectable_value(&mut temp_res, idx, r.2);
+                                            }
+                                        });
+                                });
+                            });
+                            self.ui.temp_resolution_idx = temp_res;
+                        }
+
+                        let mut temp_scale = self.ui.temp_ui_scale.clamp(0.6, 2.5);
                         ui.horizontal(|ui| {
-                            if ui.button("Keep Changes").clicked() {
-                                self.ui.resolution_revert_timer = None;
-                            }
-                            if ui.button("Revert Now").clicked() {
-                                self.ui.resolution_revert_timer = Some(0.0);
+                            ui.label("UI Scale:");
+                            ui.add(egui::Slider::new(&mut temp_scale, 0.6..=2.5).step_by(0.05));
+                            if ui.small_button("1.0x").clicked() {
+                                temp_scale = 1.0;
                             }
                         });
-                    } else {
-                        ui.heading("Graphics Settings");
-                        let mut temp_fs = self.ui.temp_is_fullscreen;
-                        ui.checkbox(&mut temp_fs, "Fullscreen");
-                        self.ui.temp_is_fullscreen = temp_fs;
-
-                        ui.label("Resolution:");
-                        let resolutions = &[
-                            (800, 600, "800 x 600"),
-                            (1024, 768, "1024 x 768"),
-                            (1280, 720, "1280 x 720 (Default)"),
-                            (1600, 900, "1600 x 900"),
-                            (1920, 1080, "1920 x 1080"),
-                        ];
-                        let mut temp_res = self.ui.temp_resolution_idx;
-                        egui::ComboBox::from_label("")
-                            .selected_text(resolutions[temp_res].2)
-                            .show_ui(ui, |ui| {
-                                for (idx, r) in resolutions.iter().enumerate() {
-                                    ui.selectable_value(&mut temp_res, idx, r.2);
-                                }
-                            });
-                        self.ui.temp_resolution_idx = temp_res;
-
-                        let mut temp_scale = self.ui.temp_ui_scale;
-                        ui.add(egui::Slider::new(&mut temp_scale, 0.5..=3.0).text("UI Scale"));
                         self.ui.temp_ui_scale = temp_scale;
 
-                        ui.add_space(10.0);
-                        if ui.button("Apply Settings").clicked() {
-                            self.ui.prev_is_fullscreen = self.ui.is_fullscreen;
-                            self.ui.prev_resolution_idx = self.ui.resolution_idx;
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(4.0);
 
-                            let size_changed = self.ui.temp_resolution_idx
-                                != self.ui.resolution_idx
-                                || self.ui.temp_is_fullscreen != self.ui.is_fullscreen;
-
-                            self.ui.is_fullscreen = self.ui.temp_is_fullscreen;
-                            self.ui.resolution_idx = self.ui.temp_resolution_idx;
-                            self.ui.ui_scale = self.ui.temp_ui_scale;
-
-                            let r = resolutions[self.ui.resolution_idx];
-                            self.ui
-                                .pending_viewport_commands
-                                .push(egui::ViewportCommand::Fullscreen(self.ui.is_fullscreen));
-                            self.ui.pending_viewport_commands.push(
-                                egui::ViewportCommand::InnerSize(egui::vec2(
-                                    r.0 as f32, r.1 as f32,
-                                )),
-                            );
-
-                            if size_changed {
-                                self.ui.resolution_revert_timer = Some(10.0);
+                        ui.heading(
+                            egui::RichText::new("Canvas & Routing")
+                                .size(15.0)
+                                .color(theme::ACCENT_PRIMARY.egui()),
+                        );
+                        ui.add_space(4.0);
+                        if win_w >= 400.0 {
+                            egui::Grid::new("settings_canvas_grid")
+                                .num_columns(2)
+                                .spacing([16.0, 6.0])
+                                .show(ui, |ui| {
+                                    instant_changed |= ui
+                                        .checkbox(&mut self.ui.show_grid, "Show Background Grid")
+                                        .changed();
+                                    instant_changed |= ui
+                                        .checkbox(&mut self.ui.snap_to_grid, "Snap to Grid (20px)")
+                                        .changed();
+                                    ui.end_row();
+                                    instant_changed |= ui
+                                        .checkbox(&mut self.ui.show_minimap, "Show Minimap")
+                                        .changed();
+                                    if ui
+                                        .checkbox(
+                                            &mut self.ui.show_wire_bridges,
+                                            "Wire Jump Bridges",
+                                        )
+                                        .changed()
+                                    {
+                                        self.canvas.bump_topology_epoch();
+                                        instant_changed = true;
+                                    }
+                                    ui.end_row();
+                                    instant_changed |= ui
+                                        .checkbox(&mut self.ui.smooth_camera, "Camera Smoothing")
+                                        .changed();
+                                    instant_changed |= ui
+                                        .checkbox(&mut self.ui.show_left_rail, "Show Parts Toolbox")
+                                        .changed();
+                                    ui.end_row();
+                                    instant_changed |= ui
+                                        .checkbox(&mut self.ui.show_right_rail, "Show Inspector")
+                                        .changed();
+                                    ui.end_row();
+                                });
+                        } else {
+                            instant_changed |= ui
+                                .checkbox(&mut self.ui.show_grid, "Show Background Grid")
+                                .changed();
+                            instant_changed |= ui
+                                .checkbox(&mut self.ui.snap_to_grid, "Snap to Grid (20px)")
+                                .changed();
+                            instant_changed |= ui
+                                .checkbox(&mut self.ui.show_minimap, "Show Minimap")
+                                .changed();
+                            if ui
+                                .checkbox(&mut self.ui.show_wire_bridges, "Wire Jump Bridges")
+                                .changed()
+                            {
+                                self.canvas.bump_topology_epoch();
+                                instant_changed = true;
                             }
+                            instant_changed |= ui
+                                .checkbox(&mut self.ui.smooth_camera, "Camera Smoothing")
+                                .changed();
+                            instant_changed |= ui
+                                .checkbox(&mut self.ui.show_left_rail, "Show Parts Toolbox")
+                                .changed();
+                            instant_changed |= ui
+                                .checkbox(&mut self.ui.show_right_rail, "Show Inspector")
+                                .changed();
                         }
+
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        ui.heading(
+                            egui::RichText::new("Simulation")
+                                .size(15.0)
+                                .color(theme::ACCENT_PRIMARY.egui()),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Ticks / Frame:");
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut self.engine.ticks_per_frame, 1..=500)
+                                        .logarithmic(true),
+                                )
+                                .changed()
+                            {
+                                instant_changed = true;
+                            }
+                        });
+                        if ui
+                            .checkbox(
+                                &mut self.ui.debug_single_thread,
+                                "Force Single-Threaded Solver",
+                            )
+                            .changed()
+                        {
+                            self.engine
+                                .simulator
+                                .set_single_threaded(self.ui.debug_single_thread);
+                            instant_changed = true;
+                        }
+
+                        if instant_changed {
+                            self.save_current_settings();
+                        }
+                    });
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(6.0);
+                let has_pending_display = self.ui.temp_is_fullscreen != self.ui.is_fullscreen
+                    || self.ui.temp_resolution_idx != self.ui.resolution_idx
+                    || (self.ui.temp_ui_scale - self.ui.ui_scale).abs() > 1e-4;
+                ui.horizontal(|ui| {
+                    let apply_btn = if has_pending_display {
+                        egui::Button::new(
+                            egui::RichText::new("Apply Changes").color(theme::TEXT_PRIMARY.egui()),
+                        )
+                        .fill(theme::ACCENT_ACTIVE.egui_with_alpha(0.28))
+                        .stroke(egui::Stroke::new(1.0, theme::ACCENT_ACTIVE.egui()))
+                    } else {
+                        egui::Button::new("Apply Changes")
+                    };
+                    if ui.add(apply_btn).clicked() {
+                        apply_clicked = true;
                     }
+                    if ui.button("Reset Defaults").clicked() {
+                        self.reset_settings_to_defaults();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close_clicked = true;
+                        }
+                    });
                 });
-            self.ui.show_settings = show_settings;
+            });
+        if apply_clicked {
+            #[cfg(not(target_os = "android"))]
+            {
+                let resolutions = &[
+                    (800, 600),
+                    (1024, 768),
+                    (1280, 720),
+                    (1600, 900),
+                    (1920, 1080),
+                ];
+                self.ui.prev_is_fullscreen = self.ui.is_fullscreen;
+                self.ui.prev_resolution_idx = self.ui.resolution_idx;
+
+                let clamped_res = self.ui.temp_resolution_idx.min(resolutions.len() - 1);
+                let size_changed = clamped_res != self.ui.resolution_idx
+                    || self.ui.temp_is_fullscreen != self.ui.is_fullscreen;
+
+                self.ui.is_fullscreen = self.ui.temp_is_fullscreen;
+                self.ui.resolution_idx = clamped_res;
+
+                if size_changed {
+                    self.ui
+                        .pending_viewport_commands
+                        .push(egui::ViewportCommand::Fullscreen(self.ui.is_fullscreen));
+                    if !self.ui.is_fullscreen {
+                        let r = resolutions[self.ui.resolution_idx];
+                        self.ui
+                            .pending_viewport_commands
+                            .push(egui::ViewportCommand::InnerSize(egui::vec2(
+                                r.0 as f32, r.1 as f32,
+                            )));
+                    }
+                    self.ui.resolution_revert_timer = Some(10.0);
+                }
+            }
+            self.ui.ui_scale = self.ui.temp_ui_scale.clamp(0.6, 2.5);
+            self.save_current_settings();
         }
+        if close_clicked {
+            show_settings = false;
+        }
+        self.ui.show_settings = show_settings;
     }
 
     #[cfg(target_os = "android")]
@@ -1259,8 +1548,9 @@ impl Editor {
 
             egui::Window::new(title)
                 .open(&mut open)
+                .order(egui::Order::Foreground)
                 .resizable(true)
-                .default_width(320.0)
+                .default_width((self.screen_width() - 24.0).clamp(240.0, 340.0))
                 .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .show(ctx, |ui| {
                     if !self.ui.android_file_dialog_status.is_empty() {
@@ -1319,6 +1609,10 @@ impl Editor {
                                 } else {
                                     self.ui.android_file_dialog_status =
                                         format!("Saved as {filename}");
+                                    if let Some(pending) = self.ui.android_pending_after_save.take() {
+                                        self.ui.show_android_file_dialog = None;
+                                        self.execute_workspace_action(pending);
+                                    }
                                 }
                             } else {
                                 self.ui.android_file_dialog_status =
@@ -1351,6 +1645,9 @@ impl Editor {
                                             if self.load_from_path(&path) {
                                                 self.ui.android_file_dialog_status =
                                                     format!("Loaded {file}");
+                                                self.ui.mode =
+                                                    crate::editor::state::AppMode::Editor;
+                                                self.ui.show_android_file_dialog = None;
                                             } else {
                                                 self.ui.android_file_dialog_status =
                                                     format!("Failed to load {file}");
@@ -1365,7 +1662,159 @@ impl Editor {
 
             if !open {
                 self.ui.show_android_file_dialog = None;
+                self.ui.android_pending_after_save = None;
             }
+        }
+    }
+
+    fn draw_unsaved_warning_modal(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.ui.pending_unsaved_action else {
+            return;
+        };
+
+        let screen_rect = ctx.screen_rect();
+        // Blocking dark scrim on Foreground layer so underlying buttons/canvas cannot be clicked
+        egui::Area::new(egui::Id::new("unsaved_modal_scrim"))
+            .fixed_pos(screen_rect.min)
+            .default_size(screen_rect.size())
+            .fade_in(false)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let (_, resp) = ui.allocate_exact_size(screen_rect.size(), egui::Sense::click());
+                ui.painter()
+                    .rect_filled(screen_rect, 0.0, egui::Color32::from_black_alpha(150));
+                let _ = resp;
+            });
+
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.cancel_unsaved_action();
+            return;
+        }
+
+        let (action_verb, target_desc) = match action {
+            crate::editor::state::PendingUnsavedAction::ExitApp => (
+                "Exit",
+                "You have unsaved work in your workspace. Exiting now without saving will discard your changes.",
+            ),
+            crate::editor::state::PendingUnsavedAction::GoToMainMenu => (
+                "Main Menu",
+                "You have unsaved work in your workspace. Returning to the Main Menu without saving will discard your unsaved changes.",
+            ),
+            crate::editor::state::PendingUnsavedAction::NewWorkspace => (
+                "New Workspace",
+                "You have unsaved work in your current workspace. Starting a New Workspace will overwrite it.",
+            ),
+            crate::editor::state::PendingUnsavedAction::LoadProject { .. } => (
+                "Open Circuit",
+                "You have unsaved work in your current workspace. Loading another circuit will overwrite it.",
+            ),
+            crate::editor::state::PendingUnsavedAction::CancelBlueprintTab => (
+                "Discard Chip Edits",
+                "You have unsaved edits in this custom chip tab. Canceling will discard your changes to this chip.",
+            ),
+            crate::editor::state::PendingUnsavedAction::GenerateStressTest(_)
+            | crate::editor::state::PendingUnsavedAction::GenerateOscillationTest => (
+                "Replace Workspace",
+                "You have unsaved work in your current workspace. Running this test generator will overwrite the canvas and library.",
+            ),
+        };
+
+        let mut click_save = false;
+        let mut click_discard = false;
+        let mut click_cancel = false;
+        let mut open = true;
+        let modal_w = (self.screen_width() - 32.0).clamp(260.0, 440.0);
+
+        egui::Window::new(format!("{} Unsaved Changes", theme::ICON_WARNING))
+            .id(egui::Id::new("unsaved_changes_modal"))
+            .open(&mut open)
+            .order(egui::Order::Foreground)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .fixed_size(egui::vec2(modal_w, 0.0))
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .fill(theme::BG_SURFACE.egui())
+                    .stroke(egui::Stroke::new(1.2, theme::COMP_NAND.egui()))
+                    .inner_margin(egui::Margin::same(16)),
+            )
+            .show(ctx, |ui| {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(target_desc)
+                            .size(14.0)
+                            .color(theme::TEXT_PRIMARY.egui()),
+                    )
+                    .wrap(),
+                );
+                if matches!(
+                    self.canvas.editing_target,
+                    crate::editor::state::EditingTarget::LibraryChip(_)
+                ) && action != crate::editor::state::PendingUnsavedAction::CancelBlueprintTab
+                {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Note: Active chip tab edits will also be repacked before saving.",
+                        )
+                        .size(12.0)
+                        .color(theme::SIGNAL_HIGH.egui()),
+                    );
+                }
+
+                ui.add_space(14.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(format!(
+                                    "{} Save & {action_verb}",
+                                    theme::ICON_SAVE
+                                ))
+                                .color(theme::TEXT_PRIMARY.egui()),
+                            )
+                            .fill(theme::ACCENT_ACTIVE.egui_with_alpha(0.28))
+                            .stroke(egui::Stroke::new(1.0, theme::ACCENT_ACTIVE.egui())),
+                        )
+                        .clicked()
+                    {
+                        click_save = true;
+                    }
+
+                    let discard_label = if action
+                        == crate::editor::state::PendingUnsavedAction::CancelBlueprintTab
+                    {
+                        format!("{} Discard Chip Edits", theme::ICON_DELETE)
+                    } else {
+                        format!("{} Discard & {action_verb}", theme::ICON_DELETE)
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(discard_label)
+                                    .color(theme::TEXT_PRIMARY.egui()),
+                            )
+                            .fill(theme::ACCENT_ERROR.egui_with_alpha(0.24))
+                            .stroke(egui::Stroke::new(1.0, theme::ACCENT_ERROR.egui())),
+                        )
+                        .clicked()
+                    {
+                        click_discard = true;
+                    }
+
+                    if ui.button("Cancel").clicked() {
+                        click_cancel = true;
+                    }
+                });
+            });
+
+        if !open || click_cancel {
+            self.cancel_unsaved_action();
+        } else if click_discard {
+            self.confirm_discard_unsaved_and_execute();
+        } else if click_save {
+            self.confirm_save_unsaved_and_execute();
         }
     }
 }

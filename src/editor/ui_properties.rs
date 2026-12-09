@@ -393,36 +393,67 @@ impl Editor {
                     });
 
                 ui.add_space(5.0);
-                egui::CollapsingHeader::new("Canvas Settings")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        egui::Grid::new("canvas_settings_grid")
-                            .num_columns(2)
-                            .spacing([10.0, 10.0])
-                            .show(ui, |ui| {
-                                ui.label("Chip Name:");
-                                ui.text_edit_singleline(&mut self.ui.chip_name_input);
-                                ui.end_row();
-                            });
+                if matches!(
+                    self.canvas.editing_target,
+                    crate::editor::state::EditingTarget::MainCanvas
+                ) {
+                    egui::CollapsingHeader::new("Canvas Settings")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            egui::Grid::new("canvas_settings_grid")
+                                .num_columns(2)
+                                .spacing([10.0, 10.0])
+                                .show(ui, |ui| {
+                                    ui.label("Chip Name:");
+                                    ui.text_edit_singleline(&mut self.ui.chip_name_input);
+                                    ui.end_row();
+                                });
 
-                        ui.add_space(5.0);
-                        if ui
-                            .button(format!("{} Compile Chip", theme::ICON_SAVE))
-                            .clicked()
-                            && let Some(new_bp) = self.package_current_canvas()
-                        {
-                            self.push_history_snapshot();
-                            // Add to global library and sync
-                            self.global_library.ungrouped.push(new_bp);
-                            crate::editor::global_library::save_global_library(
-                                &self.global_library,
-                            );
-                            self.engine.library = self.global_library.to_flat_list();
-                            self.circuit.components.clear();
-                            self.circuit.connections.clear();
-                            self.compile();
-                        }
-                    });
+                            ui.add_space(5.0);
+                            if ui
+                                .button(format!("{} Compile Chip", theme::ICON_SAVE))
+                                .clicked()
+                            {
+                                if self.ui.chip_name_input.trim().is_empty() {
+                                    self.ui.chip_name_input = "CUSTOM_CHIP".to_string();
+                                }
+                                if let Some(new_bp) = self.package_current_canvas() {
+                                    self.push_history_snapshot();
+                                    // Add to global library and sync
+                                    self.global_library.ungrouped.push(new_bp);
+                                    crate::editor::global_library::save_global_library(
+                                        &self.global_library,
+                                    );
+                                    self.engine.library = self.global_library.to_flat_list();
+                                    self.circuit.components.clear();
+                                    self.circuit.connections.clear();
+                                    self.circuit.annotations.clear();
+                                    self.circuit.wire_nudges.clear();
+                                    self.circuit.wire_offsets.clear();
+                                    self.canvas.selected_comp_id = None;
+                                    self.canvas.selected_comp_ids.clear();
+                                    self.canvas.selected_connections.clear();
+                                    self.compile();
+                                }
+                            }
+                        });
+                } else {
+                    egui::CollapsingHeader::new("Chip Tab Actions")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .button(format!("{} Save & Return", theme::ICON_SAVE))
+                                    .clicked()
+                                {
+                                    self.save_and_repack_blueprint();
+                                }
+                                if ui.button(format!("{} Cancel", theme::ICON_CLOSE)).clicked() {
+                                    self.request_cancel_blueprint_tab();
+                                }
+                            });
+                        });
+                }
 
                 ui.add_space(5.0);
                 egui::CollapsingHeader::new("Actions")
@@ -438,6 +469,13 @@ impl Editor {
                             self.push_history_snapshot();
                             self.circuit.components.clear();
                             self.circuit.connections.clear();
+                            self.circuit.annotations.clear();
+                            self.circuit.wire_nudges.clear();
+                            self.circuit.wire_offsets.clear();
+                            self.canvas.selected_comp_id = None;
+                            self.canvas.selected_comp_ids.clear();
+                            self.canvas.selected_connections.clear();
+                            self.canvas.selected_annotation_idx = None;
                             self.compile();
                         }
                         if ui

@@ -49,9 +49,6 @@ impl Editor {
         // 7. Run continuous simulation ticks
         self.run_simulation_ticks();
 
-        // 8. Resolution Change Revert Timer
-        self.update_resolution_revert_timer();
-
         if (self.canvas.dragging_comp_id.is_some() || !self.canvas.drag_start_positions.is_empty())
             && mouse_delta.length_squared() > 0.0
         {

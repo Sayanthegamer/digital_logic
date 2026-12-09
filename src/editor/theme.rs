@@ -117,3 +117,7 @@ pub const ICON_REDO: &str = "\u{e15a}"; // redo
 pub const ICON_RECENTER: &str = "\u{e55c}"; // pin_drop / filter_center_focus
 pub const ICON_REFRESH: &str = "\u{e5d5}"; // refresh
 pub const ICON_IMAGE: &str = "\u{e3f4}"; // image / export picture
+pub const ICON_HOME: &str = "\u{e88a}"; // home
+pub const ICON_MENU: &str = "\u{e5d2}"; // menu
+pub const ICON_BACK: &str = "\u{e5c4}"; // arrow_back
+pub const ICON_EXIT: &str = "\u{e879}"; // exit_to_app

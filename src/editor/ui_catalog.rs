@@ -629,27 +629,5 @@ impl Editor {
                     ui.weak("No custom chips created.");
                 });
         }
-
-        ui.add_space(5.0);
-
-        egui::CollapsingHeader::new("Annotations")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    if (search.is_empty()
-                        || "text note".contains(&search)
-                        || "annotation".contains(&search))
-                        && ui
-                            .selectable_label(
-                                self.canvas.selected_tool
-                                    == Some(super::types::ActiveTool::PlaceAnnotation),
-                                format!("{} Text Note", theme::ICON_SETTINGS),
-                            )
-                            .clicked()
-                    {
-                        self.canvas.selected_tool = Some(super::types::ActiveTool::PlaceAnnotation);
-                    }
-                });
-            });
     }
 }
