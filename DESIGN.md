@@ -1,66 +1,57 @@
 # Design Philosophy
 
-The primary objective of the Digital Logic Simulator is to exceed the performance of traditional, object-oriented simulators (such as those built in Unity/C#) by an order of magnitude. This allows for the real-time simulation of complex, deeply nested computer architectures, such as a fully functional 16-bit CPU, without frame rate drops.
+The primary objective of the Digital Logic Simulator is to exceed the performance of traditional, object-oriented simulators by orders of magnitude—allowing real-time simulation of deeply nested computer architectures (such as 8/16/32-bit CPUs, memory-mapped displays, and multi-million-gate Pure-NAND designs) at 60+ FPS on desktop and mobile devices without sacrificing interactive circuit editing or signal inspection.
 
 ## The Problem with OOP in Logic Simulators
-Many logic simulators use an Object-Oriented approach where every gate and wire is an instance of a class.
-- State is passed between objects via virtual method calls or interface implementations (e.g., `gate.Update(signal)`).
-- When chips are packaged as "Sub-Chips" and nested (e.g., an Adder inside an ALU inside a CPU), the simulator often traverses a tree of objects at runtime, mapping inputs and outputs dynamically.
-- This creates massive overhead, memory fragmentation, and cache misses, severely bottlenecking simulation speed.
+Many logic simulators use an Object-Oriented approach where every gate and wire is an instance of a class:
+- State passes between objects via virtual method calls or interface implementations (e.g., `gate.Update(signal)`).
+- When chips are packaged as "Sub-Chips" and nested (e.g., an Adder inside an ALU inside a CPU), the simulator traverses a tree of objects at runtime, mapping inputs and outputs dynamically.
+- Coupling simulation stepping directly to the UI render thread stalls frame pacing whenever a single tick exceeds the 16 ms frame budget.
 
-## Our Solution: Data-Oriented Design
+## Our Solution: Data-Oriented Design & Tiered Execution
 
 ### 1. The NAND Core & Dominant-Low 4-State Logic
-At the mathematical base of the simulator, all combinational logic resolves down to a single operator: the NAND gate. Inputs and Outputs act as state injection and observation points (a Clock compiles to an Input that the editor toggles), while `TriStateBuffer` and `BusResolver` primitives exist to model shared buses:
-- **IEEE-Style 4-State Logic**: Signal values are represented as 2-bit states: `0b00` Floating, `0b01` Low, `0b10` High, and `0b11` Contention.
-- **Dominant-Low NAND Semantics**: Any `0b01` Low input forces a NAND gate's output to `0b10` High, even if the other input carries `0b11` Contention. If an input is `0b11` Contention and the other is `0b10` High, the output propagates `0b11` Contention. Unconnected or floating inputs (`0b00`) yield to active signals.
-- **Synthesized Bus Resolvers**: When multiple drivers attach to a single net, synthesized `BusResolver` primitives merge them via bitwise OR (`val_a | val_b`): Floating yields transparently, while simultaneous High and Low drivers cleanly produce Contention (`0b11`).
-- **Zero-Allocation Hot Loops**: Queue-driven event propagation in `Simulator::propagate_events()` swaps reusable scratch buffers (`scratch_queue`, `scratch_updates`, `scratch_next_enqueues`) rather than allocating and freeing vectors on each depth layer.
+At the mathematical base of the simulator, combinational logic resolves down to the NAND gate. `Input` and `Output` act as injection and observation points (`Clock` compiles to an `Input` toggled by the scheduler), `TriStateBuffer` and `BusResolver` model shared buses, and `GateType::Lut` accelerates verified closed combinational subchips:
+- **IEEE-Style 4-State Logic**: Signal values use 2-bit encodings: `0b00` Floating, `0b01` Low, `0b10` High, and `0b11` Contention.
+- **Dominant-Low NAND Semantics**: Any `0b01` Low input forces a NAND gate's output to `0b10` High, even if the other input carries `0b11` Contention. Pairing `0b11` Contention with `0b10` High propagates `0b11` Contention; unconnected inputs (`0b00`) yield to active signals.
+- **Synthesized Bus Resolvers**: Multi-driver nets automatically synthesize balanced `BusResolver` trees merging signals via bitwise OR (`val_a | val_b`), so Floating yields transparently while simultaneous High (`0b10`) and Low (`0b01`) drivers produce Contention (`0b11`).
+- **Zero-Allocation Hot Loops**: `Simulator::propagate_events()` swaps persistent scratch buffers (`scratch_queue`, `scratch_updates`, `scratch_next_enqueues`, `scratch_par_updates`) rather than allocating per depth layer.
 
-### 2. Compact Struct-of-Arrays (SoA) Storage
-Instead of heap-allocated gate objects that point at each other or bloated structs, the `Simulator` uses a cache-aligned Struct-of-Arrays (`SoAGateStorage`) layout:
-- `states: Vec<u8>`: Hot 4-state simulation signals (`0b00` Floating, `0b01` Low, `0b10` High, `0b11` Contention). Contiguously packed in memory lines so multi-threaded Rayon workers saturate CPU L1/L2 caches without false sharing or cache eviction.
-- `gate_types: Vec<GateType>`: Primitive gate enum definition.
-- `sources: Vec<[u32; 2]>`: Input source driver indices (`u32::MAX` for unconnected inputs).
-- `dependents: Vec<Vec<u32>>`: Dynamic forward adjacency lists with deduplicated target indices to prevent duplicate queue enqueuing.
-- `in_queue: FixedBitSet`: Bit-packed set tracking pending queue membership (1 bit per gate).
-- `disconnect_input(tgt_gate, slot)`: In-place disconnection of topological nets that surgical updates require during incremental editing without full graph reconstruction.
+### 2. Compact SoA Storage, CSR Compaction & Sparse LUT Bindings (`src/engine/storage.rs`)
+Rather than heap-allocated gate objects or per-gate `Vec<Vec<u32>>` pointer chasing, `SoAGateStorage` stores gates in contiguous Struct-of-Arrays vectors:
+- **Hot & Cold Separation**: `states: Vec<u8>`, `in_queue: FixedBitSet`, and `depths: Vec<u32>` sit in dense arrays separate from `gate_types: Vec<GateType>` and `sources: Vec<[u32; 2]>` (`NO_SOURCE = u32::MAX`).
+- **CSR Adjacency Compaction (`freeze_csr`)**: Once compiled (`>= 1,024` gates) or depth-defragmented, dynamic `dependents: Vec<Vec<u32>>` lists are packed into flat Compressed Sparse Row buffers (`csr_offsets`, `csr_targets`), dropping per-gate `Vec` heap overhead. Subsequent incremental canvas edits after freezing append to a small `extra_dependents` overflow map and tombstone disconnected CSR slots with `NO_SOURCE` without invalidating the packed array.
+- **Sparse `LutBinding` Table**: Only `GateType::Lut` gates allocate an entry in `lut_bindings` (mapping up to 6 `inputs: [u32; 6]` into a shared `Arc<Vec<u8>>` 4-state truth table), keeping non-LUT gates free of extra memory cost.
 
-Evaluating a NAND gate in the inner loop is an ultra-fast register operation:
-```rust
-let val_a = if src_a != NO_SOURCE { states[src_a as usize] } else { 0b00 };
-let val_b = if src_b != NO_SOURCE { states[src_b as usize] } else { 0b00 };
-let new_state = match (val_a, val_b) {
-    (0b01, _) | (_, 0b01) => 0b10,
-    (0b11, _) | (_, 0b11) => 0b11,
-    (0b10, 0b10) => 0b01,
-    _ => 0b00,
-};
-```
-This drops memory footprint to **14.16 bytes per gate** (100,000 gates consume only 1.38 MB), easily fitting massive circuits into host L2/L3 caches.
+### 3. Hybrid LUT-6 Supergate Collapsing & Arithmetic Subchip Offsets (`src/engine/compiler.rs`, `src/engine/turbo.rs`)
+Per [ADR-0003](.agents/decisions/ADR-0003-hybrid-lut6-supergate-and-csr-soa-compaction.md), abstraction boundaries have **zero runtime cost**—and closed combinational subchips collapse even further:
+- **Flattening & Template Caching**: `SubchipTemplate` pre-compiles reusable subchip topologies with relative gate indices and contiguous `base_gate` offsets (`InstanceTree`), avoiding per-gate `HashMap` tree bloat on large circuits.
+- **4-State LUT-6 Supergates**: Closed, cycle-free combinational blueprints (`1..=6` inputs, no peripherals or sleep domains) are exhaustively evaluated across all $4^n$ 4-state input combinations and collapsed into one `GateType::Lut` node per output. This collapses multi-level NAND cascades into single table lookups while preserving 100% 4-state (`0b00`/`0b01`/`0b10`/`0b11`) equivalence.
+- **On-Demand Raw Expansion**: Opening a `SubChip` in "Look Inside" (`enter_inspection_for`) lazily compiles its uncollapsed raw-NAND topology from `raw_template_cache`, guaranteeing cycle-accurate gate-level probing inside any IC without slowing down closed execution.
+- **$O(\Delta)$ Incremental Delta-Compilation**: Interactive edits run `compile_incremental()`, preserving surviving `SubChip` gate slices, internal latch memory, and compatible `PeripheralDevice` state (`preserve_runtime_state_from`) via `disconnect_input()` and `update_depths_incremental()`.
 
-### 3. Flat Compilation & $O(\Delta)$ Incremental Delta-Compilation
-When a user builds a complex chip (like an ALU) from smaller sub-chips (like Adders), and places that ALU inside a CPU, the simulator *does not retain this nested hierarchy at runtime*.
-- **Flattening Compiler**: The `Compiler` resolves absolute primitive pathways during the compilation phase, flattening intermediate subchip boundaries into a contiguous primitive gate array.
-- **Subchip Template Caching**: Rather than repeatedly flattening identical subchips, `SubchipTemplate` pre-compiles prototype topologies. Instantiating a subchip is a fast memory clone with index base offsets, eliminating multi-second UI freezing when placing complex subchips on the canvas. Nesting depth has **zero runtime cost**.
-- **$O(\Delta)$ Incremental Delta-Compilation**: Interactive canvas edits (placing/deleting wires, toggling/inserting primitive gates, or placing new subchip instances) execute `compile_incremental()`. Existing SubChip instances retain their exact SoA gate allocations and internal memory latch states. Only the delta components and modified nets are patched into `SoAGateStorage`, reducing canvas edit latency on million-gate designs to under 1 millisecond.
+### 4. Tiered Execution: Standard, Turbo Fast-Path & Cranelift JIT (`src/engine/turbo.rs`)
+To scale beyond event-queue overhead while keeping Pure-NAND as the source of truth:
+- **Tarjan SCC Condensation Ordering**: `TurboEngine` sorts all active non-`Input` gates into a topological condensation DAG of strongly connected components. Acyclic gates run once per settle pass with zero diff checks; cyclic latches run tight BFS-ordered local settle loops.
+- **Cranelift Native Codegen with Automatic Parity Guard**: `ExecutionMode::TurboJit` emits native `turbo_settle` machine code via Cranelift (on supported 64-bit targets with the `jit` feature) and falls back cleanly to `ExecutionMode::TurboFastPath` on unsupported targets (e.g., 32-bit Android `armv7`) or `--no-default-features` builds. Every compiled kernel runs an automatic parity self-test (`verify_parity_against`) against a cloned Pure-NAND `Simulator`, reverting to `ExecutionMode::Standard` if states ever diverge.
+- **Activity-Gated Subchip Hibernation (`src/engine/sleep.rs`)**: In `Standard` mode, topologically detected Chip-Select / Write-Enable lines (`find_gating_input_with_polarity`) hibernate dormant memory banks into bit-packed `dormant_bits: FixedBitSet` slices and skip inactive events in $O(1)$ via `sleep_control_gates`.
 
-### 4. Activity-Gated Subchip Hibernation & Topological Detection
-In a 64 KB RAM module (524,288 latches), only 32 bits (one word) change state per CPU cycle. Iterating through millions of dormant gates across global event queues exhausts CPU cache bandwidth.
-- **Sleep Domains (`SleepDomain`)**: When a subchip's Chip-Select or Write-Enable line is inactive, its entire gate set enters hibernation. Its internal latch states are packed into dense bit-arrays (1 bit per latch, shrinking 64 KB RAM to 64 KB of memory), and all internal gate events are skipped.
-- **$O(1)$ Sleep-Control Bitset**: `sleep_control_gates: FixedBitSet` tracks control gates driving sleep domains. On state transitions, the simulator performs an $O(1)$ bit test; non-control transitions bypass `sleep_domains` lookups entirely.
-- **Topological Fan-Out Asymmetry**: Rather than forcing users to follow strict pin naming conventions (`"EN"`, `"CS"`), the compiler inspects circuit topology using Tarjan's SCC to discover bistable feedback cores (latches) and identifies control lines by fan-out asymmetry ($2N$ fan-out for enable lines vs $1$ for data lines).
-- **Combinational Immunity**: Purely combinational circuits (Adders, Multiplexers, Decoders) have zero feedback cycles and are mathematically immune to false sleep domains.
+### 5. Asynchronous Simulation Worker & Double-Buffered Snapshots (`src/engine/worker.rs`)
+Per [ADR-0002](.agents/decisions/ADR-0002-dedicated-simulation-worker-and-snapshot-bridge.md), simulation ticks never block the UI render loop:
+- **Decoupled Threading**: `SimulationWorker` owns the live `Simulator`, `TurboEngine`, `DebuggerState`, and `CompiledClock` array, receiving `SimCommand` messages and publishing immutable `Arc<SimSnapshot>` frames at ~60 Hz (16 ms) or on breakpoints/edits.
+- **Edge-Skipping & Deterministic Test Path**: When idle between clock edges without tick breakpoints, the worker skips directly to the next clock transition. Headless unit and integration tests bypass the thread and invoke `Simulator` synchronously for deterministic assertions.
 
-### 5. High-Throughput Native Vector Rendering
-The editor frontend is rendered natively through `eframe` and `egui::Painter`:
-- **Batched Polyline Drawing**: Uninterrupted Manhattan wire paths are emitted as single contiguous `egui::Shape::line` strokes, eliminating thousands of intermediate corner circle tessellations.
-- **Zoom Level-of-Detail (LOD)**: When zoomed out (`zoom < 0.38`) or when viewing dense schematics (>2,500 visible wires), crossing-arc searches are automatically bypassed to maintain high frame rates.
-- **Monotonic Ribbon Routing**: Corridors of parallel multi-bit bus wires are sorted by Y-interval overlap and net origin, ordering upward and downward branches monotonically to eliminate crossover braids.
-- **Obstacle-Aware Wire Detours**: 5-segment Manhattan routes automatically calculate horizontal bypass channels above or below intermediate components, preventing wires from cutting through chip bodies.
+### 6. Native Translucent EDA Chrome & Topology-Cached Rendering (`src/editor/`)
+Per [ADR-0004](.agents/decisions/ADR-0004-custom-translucent-eda-workspace-chrome.md), the editor uses zero-dependency custom `egui` workspace chrome paired with high-throughput vector rendering:
+- **Render Cache Separation (`topology_epoch`)**: `CachedRenderGeometry` caches `SpatialHashGrid` viewport queries, sorted visible wires, crossing intersections, and text galleys keyed by `topology_epoch`. Simulation ticks never mutate `topology_epoch`, eliminating spatial re-queries and intersection searches during playback.
+- **Crisp Visual & Vector Parity**: Batched `egui::Shape::line` polylines, monotonic bus ribbon routing, 5-segment obstacle detours, zoom LOD (`zoom < 0.38` or `> 2,500` wires), header-band IC packaging (`SUBCHIP_HEADER_H = 24.0`, `SUBCHIP_PIN_LEAD = 7.0`), dynamic I/O capsules, and bundled `Inter` + `Hack` fonts unify live canvas rendering with `.svg` export (`svg_exporter.rs`).
+- **Command-Based Undo/Redo & Tab Isolation**: Granular `UndoCommand` deltas avoid full-canvas clones on routine edits, while document tabs isolate main-workspace and blueprint-editing undo stacks and dirty-revision tracking.
 
-### 6. Error-Resilient Compilation Boundaries
-While the runtime simulation loop relies on unchecked direct indexing for raw throughput, the compilation and deserialization boundaries are strictly defensive:
-- **Static $O(V + E)$ Blueprint Validation**: Chip libraries are verified upfront using a 3-color DFS cycle detector and pin-bounds check on project load, catching recursion and index corruption without allocating throwaway simulation gates.
-- **Oscillation Recovery**: Linear evaluation limits terminate runaway zero-delay loops, and event queues are cleanly flushed to restore normal simulation on the next tick.
-- **Defensive Error Handling**: Compilation errors return informative `Result<..., String>` diagnostics to the editor rather than crashing the process.
+### 7. Integrated Hardware Peripherals, Multi-ISA Assembler & Debugger
+- **Peripherals (`src/engine/peripherals.rs`)**: `Rom`, `Ram`, `Display` (`Mono1Bit`/`Rgb332`/`Rgb565`), `Keyboard` (16-bit mask), and `UartTx` (8,192-byte ring) bridge raw NAND/LUT logic to real-time software demos—such as the Pure-NAND 64×64 and 128×128 Bad Apple ROM showcases—without building giant discrete gate arrays for megabit storage.
+- **Built-In Software Tooling (`src/engine/assembler.rs`, `src/engine/debugger.rs`)**: Two-pass assembly (`Simple8`, `MiniRisc16`, or custom JSON ISAs), one-click ROM/RAM flashing, live PC disassembly mapping, watchpoints, and peripheral/bus/tick breakpoints turn the simulator into a closed-loop hardware/software workbench.
+
+### 8. Error-Resilient Compilation Boundaries
+While inner evaluation loops rely on direct indexing for raw throughput, compilation and deserialization boundaries remain strictly defensive:
+- **Static $O(V + E)$ Blueprint Validation**: `Simulator::validate_library()` catches blueprint cycles via 3-color DFS and checks pin bounds before allocating gates.
+- **Bounded Oscillation Recovery**: Both `Simulator::propagate_events()` and `TurboEngine::run_settle_loop()` enforce finite iteration limits and cleanly flush state or report diagnostic `Err(String)` messages without panicking.

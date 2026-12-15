@@ -20,10 +20,18 @@ To build and run the simulator in debug mode:
 cargo run
 ```
 
-To run the complete test suite (51 unit tests and 7 integration suites, 67 tests total):
+To run the complete test suite (51 unit tests and 20 integration suites, 138 tests total):
 
 ```bash
 cargo test
+```
+
+## Feature Flags & Optional Cranelift JIT
+
+By default, the `jit` feature is enabled (`default = ["jit"]`), activating the Cranelift native JIT backend for `TurboJit` mode on supported 64-bit targets (`x86_64`, `aarch64`, `riscv64`, `s390x`). To build without Cranelift JIT dependencies (falling back to `TurboFastPath`):
+
+```bash
+cargo build --release --no-default-features
 ```
 
 ## Production / Release Build
@@ -75,6 +83,7 @@ The application compiles as a native Android APK using `android.app.NativeActivi
    ```bash
    cargo ndk -t arm64-v8a -t armeabi-v7a -o android/app/src/main/jniLibs build --release
    ```
+   `Cargo.toml` automatically gates the optional `cranelift-*` dependencies to 64-bit architectures (`x86_64`, `aarch64`, `riscv64`, `s390x`), so `arm64-v8a` (`aarch64`) builds with Cranelift JIT enabled while `armeabi-v7a` (`armv7`) compiles cleanly without Cranelift and falls back at runtime to `TurboFastPath`.
 
 2. **Assemble APK with Gradle**:
    Navigate to the `android/` Gradle project directory and compile the package:
@@ -85,3 +94,14 @@ The application compiles as a native Android APK using `android.app.NativeActivi
 
 The resulting release APK will be located at:
 - `android/app/build/outputs/apk/release/app-release.apk`
+
+## Example Circuits & ROM Conversion Tool
+
+Pre-built Pure-NAND motherboard demos (such as `examples/bad_apple_pure_nand.json`, `examples/bad_apple_128x128_pure_nand.json`, and accompanying `.bin` ROM images) can be opened directly from the simulator.
+
+To convert video files (`.mp4`, `.mkv`, `.webm`, `.gif`) into little-endian 1-bit packed ROM `.bin` images for `Rom` peripherals (or generate a standalone test image without `ffmpeg`):
+
+```bash
+python tools/video_to_rom.py bad_apple.mp4 -o bad_apple.bin --fps 15
+python tools/video_to_rom.py --demo --preset 128x128 -o examples/bad_apple_demo_128x128.bin
+```

@@ -40,6 +40,7 @@ The following core libraries are utilized (see `Cargo.toml` for exact versions):
 - `fixedbitset`: Bit-packed sets for queue tracking (`in_queue: FixedBitSet`), sleep-control gate bitmasks (`sleep_control_gates`), and dense latch hibernation arrays (`dormant_bits`).
 - `slab`: Pre-allocated generational slot indexing and freelist management.
 - `rayon`: Work-stealing threadpool and data-parallel iterators for parallel topological depth layer evaluation.
+- `cranelift-codegen`, `cranelift-frontend`, `cranelift-jit`, `cranelift-module`, `cranelift-native` (optional, `jit` feature — enabled by default): Native JIT compiler backend for `ExecutionMode::TurboJit`. Target-gated in `Cargo.toml` to 64-bit architectures (`x86_64`, `aarch64`, `riscv64`, `s390x`); 32-bit targets such as Android `armv7` (`armeabi-v7a`) omit these crates automatically and fall back cleanly to `TurboFastPath`.
 - `rfd`: Native desktop file dialogs for cross-platform project saving/loading (`cfg(not(target_os = "android"))`).
 - `ndk-context`, `jni`: Android lifecycle and native activity integration (`cfg(target_os = "android")`).
 - `winres`: Windows resource and executable icon compilation (`build-dependencies`).

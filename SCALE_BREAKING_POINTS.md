@@ -1,7 +1,7 @@
 # Scale-Breaking Points & Bottlenecks
 
-> **STATUS: 🟢 RESOLVED (Phase 3-10 Architecture)**
-> All major bottlenecks across the simulation engine, schematic wire router, delta compiler, and vector renderer have been resolved with $O(1)$ or $O(\Delta)$ replacements, enabling 100k–1M+ gate scale and 10k+ wire schematics without freezing or stutter.
+> **STATUS: 🟢 RESOLVED (v3.5.0 Architecture)**
+> All major bottlenecks across the simulation engine, schematic wire router, delta compiler, asynchronous worker bridge, Turbo/JIT backend, and vector renderer have been resolved with $O(1)$ or $O(\Delta)$ replacements, enabling 100k–1M+ gate scale and 10k+ wire schematics without freezing or stutter.
 
 ---
 
@@ -36,6 +36,8 @@
 ### The Resolution
 - **Struct-of-Arrays (SoA) Bit-Slab (`SoAGateStorage`)**: Separates hot simulation states (`states: Vec<u8>`) from topology (`gate_types`, `sources: Vec<[u32; 2]>`, `dependents`) and bit-packed `in_queue: FixedBitSet` (~14.16 bytes/gate).
 - **Defragmentation & Topological Sorting**: Packs gates contiguously by topological depth (`defragment_and_sort_by_depth`) and remaps `SleepDomain` gate ranges, control lines, `sleeping_gates`, and `sleep_control_gates` bitsets.
+- **CSR Adjacency Compaction (`SoAGateStorage::freeze_csr`)**: For compiled circuits with `>= 1,024` gates (and across defragmentation), packs per-gate `dependents: Vec<Vec<u32>>` into flat `csr_offsets` and `csr_targets` slices, freeing thousands of heap-allocated vectors while allowing incremental edits through `extra_dependents: HashMap<u32, Vec<u32>>` without unfreezing.
+- **LUT-6 Supergate Collapsing (`GateType::Lut` & `VerifiedSubchipLut`)**: Closed, purely combinational `SubChip` blueprints (1–6 inputs, no clocks, tristates, peripherals, or async resets, when not opened for inspection) collapse into single 4-state `GateType::Lut` supergates (`compile_lut6_supergate_template`), eliminating internal gate fanout chains. Separately, `compile_verified_subchip_lut` exhaustively verifies combinational blueprints (1–10 inputs, $\le 32$ outputs) in forward and reverse passes against `Simulator` to produce `VerifiedSubchipLut` tables.
 
 ---
 
@@ -76,5 +78,18 @@
 ## 7. Native `eframe` + `egui` Desktop & `NativeActivity` Android Architecture [SOLVED]
 
 ### The Resolution
-- **Unified `eframe` 0.31 Rendering**: Pure `egui::Painter` vector rendering with native `egui::Align2` typography and $O(K)$ spatial-hash viewport culling.
+- **Native `eframe` 0.31 Rendering**: Pure `egui::Painter` vector rendering with native `egui::Align2` typography and $O(K)$ spatial-hash viewport culling.
+- **Editor Render Cache (`CachedRenderGeometry`)**: Caches `visible_comp_ids`, `sorted_visible_wires`, `intersections`, `upper_gaps`, and text galleys (`label_galleys`, `annotation_galleys`) keyed by `topology_epoch`, `covered_world_rect` (with `500.0` world-unit viewport padding), and `zoom_bridge_enabled`. Simulation ticks only read gate state bytes and never trigger geometry rebuilds.
 - **Android `NativeActivity` Bridge**: Replaced the legacy Macroquad `QuadSurface` + `QuadNative.java` JNI wrapper with an `android.app.NativeActivity` host (`MainActivity.java` and `AndroidManifest.xml` `android.app.lib_name` metadata) compatible with `eframe`/`winit`.
+
+---
+
+## 8. Dedicated `SimulationWorker` Thread & `TurboEngine` Fast-Path / Cranelift JIT [SOLVED]
+
+### The Resolution
+1. **Decoupled `SimulationWorker` + `SimSnapshot` Bridge**:
+   - Moves simulation execution off the UI frame loop onto a dedicated `logic_sim_worker` thread (`SimCommand` via `mpsc::channel`, `Arc<Mutex<Option<Arc<SimSnapshot>>>>` read by the editor).
+   - Throttles continuous playback snapshots to ~16 ms (`SNAPSHOT_PUBLISH_INTERVAL`), caps tick batches within a 14 ms frame budget (checking wall-clock time every 256 ticks), parks when idle, and skips straight to the next clock half-period edge when settled without active breakpoints.
+2. **`TurboEngine` Fast-Path & Cranelift JIT (`ExecutionMode::TurboFastPath` / `TurboJit`)**:
+   - Condenses active non-input gates via iterative Tarjan SCC topological ordering so acyclic SCCs run in a single pass without diff checks and cyclic latch SCCs settle in tight local micro-loops, paired with zero-queue `evaluate_peripheral_turbo()`.
+   - `TurboJit` compiles the condensed schedule into a native `turbo_settle` machine-code kernel via Cranelift (`x86_64`, `aarch64`, `riscv64`, `s390x`), falling back cleanly to `TurboFastPath` on 32-bit targets (such as Android `armeabi-v7a`) or `--no-default-features` builds, and self-verifying parity against the Pure-NAND `Simulator`.
