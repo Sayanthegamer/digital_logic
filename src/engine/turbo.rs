@@ -227,7 +227,15 @@ pub fn compile_verified_subchip_lut(
     })
 }
 
-#[cfg(feature = "jit")]
+#[cfg(all(
+    feature = "jit",
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64",
+        target_arch = "s390x"
+    )
+))]
 struct JitKernel {
     _module: cranelift_jit::JITModule,
     /// Runs up to `max_passes` full topological sweeps until `changed == 0`.
@@ -235,12 +243,28 @@ struct JitKernel {
     func: extern "C" fn(*mut u8, u32) -> i32,
 }
 
-#[cfg(feature = "jit")]
+#[cfg(all(
+    feature = "jit",
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64",
+        target_arch = "s390x"
+    )
+))]
 // SAFETY: The compiled Cranelift machine code is immutable and operates purely on the
 // `*mut u8` state slice passed into each invocation without shared mutable globals.
 unsafe impl Send for JitKernel {}
 
-#[cfg(feature = "jit")]
+#[cfg(all(
+    feature = "jit",
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64",
+        target_arch = "s390x"
+    )
+))]
 unsafe impl Sync for JitKernel {}
 
 #[derive(Default)]
@@ -251,7 +275,15 @@ pub struct TurboEngine {
     num_states: usize,
     has_peripherals: bool,
     status: TurboStatus,
-    #[cfg(feature = "jit")]
+    #[cfg(all(
+        feature = "jit",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "s390x"
+        )
+    ))]
     jit: Option<JitKernel>,
 }
 
@@ -489,12 +521,28 @@ impl TurboEngine {
                 compile_time_us: 0,
                 fallback_reason: None,
             },
-            #[cfg(feature = "jit")]
+            #[cfg(all(
+                feature = "jit",
+                any(
+                    target_arch = "x86_64",
+                    target_arch = "aarch64",
+                    target_arch = "riscv64",
+                    target_arch = "s390x"
+                )
+            ))]
             jit: None,
         };
 
         if requested == ExecutionMode::TurboJit {
-            #[cfg(feature = "jit")]
+            #[cfg(all(
+                feature = "jit",
+                any(
+                    target_arch = "x86_64",
+                    target_arch = "aarch64",
+                    target_arch = "riscv64",
+                    target_arch = "s390x"
+                )
+            ))]
             {
                 match Self::compile_cranelift_kernel(&engine.sccs, &engine.lut_tables, n) {
                     Ok(kernel) => {
@@ -507,11 +555,21 @@ impl TurboEngine {
                     }
                 }
             }
-            #[cfg(not(feature = "jit"))]
+            #[cfg(not(all(
+                feature = "jit",
+                any(
+                    target_arch = "x86_64",
+                    target_arch = "aarch64",
+                    target_arch = "riscv64",
+                    target_arch = "s390x"
+                )
+            )))]
             {
                 engine.status.active_mode = ExecutionMode::TurboFastPath;
-                engine.status.fallback_reason =
-                    Some("Built without 'jit' feature; using Turbo Fast-Path".to_string());
+                engine.status.fallback_reason = Some(
+                    "Cranelift JIT unavailable on this build/architecture; using Turbo Fast-Path"
+                        .to_string(),
+                );
             }
         }
 
@@ -619,7 +677,15 @@ impl TurboEngine {
 
     #[inline]
     fn run_settle_loop(&self, states: &mut [u8], max_passes: usize) -> Result<usize, String> {
-        #[cfg(feature = "jit")]
+        #[cfg(all(
+            feature = "jit",
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "riscv64",
+                target_arch = "s390x"
+            )
+        ))]
         if self.status.active_mode == ExecutionMode::TurboJit
             && let Some(ref jit) = self.jit
         {
@@ -741,7 +807,15 @@ impl TurboEngine {
         }
     }
 
-    #[cfg(feature = "jit")]
+    #[cfg(all(
+        feature = "jit",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "s390x"
+        )
+    ))]
     fn compile_cranelift_kernel(
         sccs: &[TurboScc],
         lut_tables: &[Arc<Vec<u8>>],

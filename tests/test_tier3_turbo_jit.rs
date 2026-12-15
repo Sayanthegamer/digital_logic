@@ -230,7 +230,15 @@ fn test_turbo_fast_path_and_cranelift_jit_4state_parity() {
 
     let jit = TurboEngine::compile_from_simulator(&base, ExecutionMode::TurboJit);
     assert!(jit.status().parity_verified);
-    #[cfg(feature = "jit")]
+    #[cfg(all(
+        feature = "jit",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "s390x"
+        )
+    ))]
     assert_eq!(jit.status().active_mode, ExecutionMode::TurboJit);
 
     // Sweep all 256 4-state combinations on (in_a, in_b, in_c, in_en)
@@ -313,7 +321,15 @@ fn test_worker_turbo_jit_with_rom_peripheral() {
     }
     let s = snap.expect("Worker should publish snapshot after StepClockEdge");
     assert!(s.turbo_status.parity_verified);
-    #[cfg(feature = "jit")]
+    #[cfg(all(
+        feature = "jit",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "s390x"
+        )
+    ))]
     assert_eq!(s.turbo_status.active_mode, ExecutionMode::TurboJit);
     assert_eq!(s.peripheral_last_addrs.get(&77), Some(&Some(1)));
 

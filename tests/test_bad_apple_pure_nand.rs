@@ -774,7 +774,15 @@ fn test_generate_and_verify_pure_nand_bad_apple_player() {
         "Bad Apple Pure-NAND player failed Turbo parity self-test: {:?}",
         jit.status()
     );
-    #[cfg(feature = "jit")]
+    #[cfg(all(
+        feature = "jit",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "s390x"
+        )
+    ))]
     assert_eq!(
         jit.status().active_mode,
         ExecutionMode::TurboJit,
@@ -884,7 +892,15 @@ fn test_bad_apple_gui_run_without_rst_no_oscillation() {
         "Turbo parity self-test must pass on fresh RUN=1 without prior RST pulse: {:?}",
         jit.status()
     );
-    #[cfg(feature = "jit")]
+    #[cfg(all(
+        feature = "jit",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "s390x"
+        )
+    ))]
     assert_eq!(jit.status().active_mode, ExecutionMode::TurboJit);
     for tick in 0..64usize {
         let cur = sim_jit.get_state(clk_gate);
@@ -1314,7 +1330,15 @@ fn test_generate_and_verify_pure_nand_bad_apple_128x128_player() {
         "128x128 Bad Apple must pass Turbo JIT parity: {:?}",
         jit.status()
     );
-    #[cfg(feature = "jit")]
+    #[cfg(all(
+        feature = "jit",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "s390x"
+        )
+    ))]
     assert_eq!(jit.status().active_mode, ExecutionMode::TurboJit);
 
     let t0 = Instant::now();

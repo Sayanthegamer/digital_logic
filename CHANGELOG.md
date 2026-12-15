@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.0] - 2026-12-15
+
+### Added
+- **Cranelift Turbo JIT & Fast-Path Engine (`src/engine/turbo.rs`)**:
+  - Added `TurboEngine` supporting `ExecutionMode::Standard`, `ExecutionMode::TurboFastPath`, and `ExecutionMode::TurboJit` (native machine code via Cranelift with automatic Pure-NAND parity self-verification and safe fallback).
+  - Added `compile_verified_subchip_lut` for exhaustive 6-input LUT supergate collapsing (`VerifiedSubchipLut`) and CSR SoA compaction.
+- **Memory & I/O Peripherals (`src/engine/peripherals.rs`)**:
+  - Added hardware peripherals (`PeripheralKind`: ROM, RAM, 2D Pixel Display, UART terminal, and Keyboard) with `.bin`/`.hex` image loading (`parse_memory_file`), memory window inspection, and arc-backed state preservation across incremental edits.
+- **Built-in Assembler & Debugger (`src/engine/assembler.rs`, `src/engine/debugger.rs`, `src/editor/ui_assembler.rs`, `src/editor/ui_debugger.rs`)**:
+  - Added multi-ISA assembler (`Simple-8`, `MiniRISC-16`, and custom JSON ISA definitions) with labels, `.org`, disassembly, and one-click ROM flashing.
+  - Added interactive debugger with breakpoints, watchpoints (remapped cleanly across recompiles), and worker single-stepping.
+- **Dedicated Simulation Worker & Snapshot Bridge (`src/engine/worker.rs`)**:
+  - Moved simulation ticks onto a background `SimulationWorker` thread communicating via `SimCommand` / `SimSnapshot` with edge-skipping and live clock/probe capture.
+- **Pure-NAND Bad Apple 64x64 & 128x128 Showcase & Tooling**:
+  - Added `examples/bad_apple_pure_nand.json`, `examples/bad_apple_128x128_pure_nand.json`, demo/full `.bin` ROM images (`bad_apple_demo.bin`, `bad_apple_demo_128x128.bin`, `bad_apple_full.bin`, `bad_apple_128x128.bin`), and `tools/video_to_rom.py`.
+- **Editor UI, Layout & Workflow Overhaul**:
+  - Added translucent EDA workspace chrome, `Inter` + `Hack` bundled fonts, command palette with fuzzy matching, logic analyzer probe capture, spring camera, blueprint document tabs with isolated undo/redo stacks, command-based undo/redo, shift-bundle wiring (up to 64-bit buses), header-band IC layout, corridor wire routing, dynamic I/O capsules, vector SVG parity, Global Chip Vault & Main Menu navigation, unsaved-work guards, and expanded Settings.
+
+### Fixed
+- **Android `armeabi-v7a` Cross-Compilation (`Cargo.toml`, `src/engine/turbo.rs`)**:
+  - Gated optional `cranelift-*` dependencies and `TurboJit` compilation to Cranelift-supported 64-bit architectures (`x86_64`, `aarch64`, `riscv64`, `s390x`) so `armv7-linux-androideabi` builds cleanly with default features and falls back to `TurboFastPath`.
+  - Updated `android/app/build.gradle` to `versionCode 12` and `versionName "3.5.0"`.
+- **UI & Engine Stability Fixes**:
+  - Fixed Global Chip Vault rendering above canvas background, active-low sleep-domain polarity, incremental depth updates above 8,192 gates, and inspection camera centering.
+
 ## [3.4.0] - 2026-10-28
 
 ### Added

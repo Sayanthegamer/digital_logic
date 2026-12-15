@@ -32,6 +32,8 @@ serde_json = "1.0"
 slab = "0.4.9"
 rayon = "1.10"
 fixedbitset = "0.5"
+
+[target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64", target_arch = "s390x"))'.dependencies]
 cranelift-codegen = { version = "0.116", optional = true }
 cranelift-frontend = { version = "0.116", optional = true }
 cranelift-jit = { version = "0.116", optional = true }
